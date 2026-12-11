@@ -223,8 +223,8 @@ def main():
     a._on_synced({**res(['10304']), 'full':True})
     check("80020" in a.state["completed"] and "80020" not in a.state["active"],
           "finished quest gone from the helper = turned in")
-    check("10100" in a.state["active"] and "10100" not in a.state["tracked"],
-          "unfinished quest gone = just not live any more")
+    check("10100" not in a.state["active"] and "10100" in a.state["unseen_quests"],
+          "unproven disappearance parks quest outside active view without marking complete")
 
     print("check marks follow the game (Garnet Ore)")
     q = "80023"  # Chrishrama: Dark Stump x30, Garnet Ore x1

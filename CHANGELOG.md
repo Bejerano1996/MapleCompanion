@@ -1,3 +1,11 @@
+## 3.41
+
+- Recognize accepted quest details with Quest Summary and Forfeit, including unique near-exact OCR titles and quests without counters. Helper headers allow zero-counter stages and an empty helper to be observed.
+- Retire confirmed chain prerequisites after two fresh observations of an accepted successor. Verify missing helper quests on full scans; park uncertain disappearances outside the active list, preserving progress and offering Restore.
+- Add Forgotten Hollow entrance GPS buttons for Welcome to the Hollow, with abyss instructions from the in-game summary and retained guide. Do not fabricate a direct portal to the destination.
+- Show travel stages as travel instead of premature turn-in. Known maps read from accepted summaries have GPS links.
+- Validated on the supplied static quest image, recorded OCR fixtures, lifecycle boundary simulations and isolated native-widget checks. No live-game verification is claimed. Provider access restrictions remain unchanged.
+
 ## 3.40
 
 - Load saved CCPLZ / MapleStory Classic catalogs on startup. Match exact visible quest titles locally, confirm automatic reads twice, expire old references, and show attributed EXP without inventing game IDs or objectives.

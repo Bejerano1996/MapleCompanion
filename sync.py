@@ -191,11 +191,11 @@ def _helper_panels(lines, found, quests):
         best = max(found, key=lambda q: title_score(line["text"], quests[q]["name"]), default=None)
         if best and title_score(line["text"], quests[best]["name"], TITLE_MIN_SCORE) >= TITLE_MIN_SCORE:
             titled[id(line)] = best
-    quest_lines = [l for l in lines if PROGRESS_LINE.search(l["text"]) or id(l) in titled]
+    quest_lines = [l for l in lines if PROGRESS_LINE.search(l["text"]) or id(l) in titled or helper_header_visible([l])]
     panels = []
     for group in _clusters(quest_lines, gap_x=40):
         ids = {titled[id(l)] for l in group if id(l) in titled}
-        if ids and any(PROGRESS_LINE.search(l["text"]) for l in group):
+        if ids and (any(PROGRESS_LINE.search(l["text"]) for l in group) or helper_header_visible(group)):
             panels.append((group, ids))
     return panels
 
@@ -203,6 +203,41 @@ def _helper_panels(lines, found, quests):
 def tracked_quests(lines, found, quests):
     """Quests shown in the in-game Quest Helper (title with progress lines): the live ones."""
     return {q for _, ids in _helper_panels(lines, found, quests) for q in ids}
+
+
+def helper_header_visible(lines):
+    return any(re.fullmatch(r'quest\s*helper\s*\(?\s*\d+\s*/\s*\d+\s*\)?',
+                            line['text'].strip(),re.I) for line in lines)
+
+
+def active_summary(lines, found, quests):
+    """A selected In Progress detail requires both Quest Summary and Forfeit.
+
+    Available/completed lists and an NPC's offer cannot establish acceptance.
+    """
+    panels=[]
+    for heading in lines:
+        if _letters(heading['text']).replace(' ','')!='questsummary':continue
+        for footer in lines:
+            if _letters(footer['text'])!='forfeit' or footer['y']<=heading['y']:continue
+            left=heading['x']-30;right=footer['x']+footer.get('w',100)+30
+            if not left<footer['x']<left+900:continue
+            panels.append([line for line in lines if left<=line['x']<=right and heading['y']<line['y']<footer['y']])
+    accepted=set();texts={}
+    from quest_references import aliases,normalized
+    for panel in panels:
+        for line in panel:
+            hits=[identity for identity in found if normalized(line['text']) in aliases(quests[identity]['name'])]
+            if not hits:
+                # OCR reads e.g. Welcome as Welcotne. Only accept a uniquely strong,
+                # nearly complete title inside the independently verified detail panel.
+                scores=sorted(((_ratio(normalized(line['text']),normalized(row['name']),0.9),identity) for identity,row in quests.items()),reverse=True)
+                if scores and scores[0][0]>=0.9 and (len(scores)==1 or scores[0][0]-scores[1][0]>=0.08):
+                    if scores[0][1] in found:hits=[scores[0][1]]
+            if len(hits)==1:
+                identity=hits[0];accepted.add(identity)
+                texts[identity]=' '.join(line['text'] for line in panel)
+    return accepted,texts
 
 
 def quest_window_open(lines):

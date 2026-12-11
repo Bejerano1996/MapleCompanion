@@ -418,9 +418,15 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
         key = ('reference', index)
         focus_found[key] = 1.0
         focus_quests[key] = {'name': reference['name']}
+    active_details,summary_text=sync.active_summary(lines,found,db.quests)
+    from quest_travel import map_mentions
+    summary_maps={identity:map_mentions(text,db.maps) for identity,text in summary_text.items()}
+    helper_visible=bool(sync.tracked_quests(lines,focus_found,focus_quests)) or sync.helper_header_visible(lines)
     return {"quests": list(found), "references": references, "progress": progress, "window": box is not None,
             "auto": auto, "full": not regions, **where,
             "tracked": list(sync.tracked_quests(lines, found, db.quests)),
+            'active_details':list(active_details),'summary_maps':summary_maps,
+            'helper_visible':helper_visible,'occlusions':covers,
             "notices": read_notices(img) if box else [],
             "exp_bar": read_exp_bar(img) if box and exp_bar else None,
             "quest_window": sync.quest_window_open(lines),

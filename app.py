@@ -826,6 +826,11 @@ class App:
             name = (steps[i].get("name") if steps and i < len(steps) else None) or need["name"].replace("Defeat ", "")
             have, count = progress.get(str(i)), need.get("count", 1) or 1
             return f"{'–' if have is None else have}/{count} {name}", (have or 0) / count, False
+        if not q.get("need"):
+            goal = self.quest_goal(qid)
+            if goal:
+                target = self.db.maps.get(goal[0], {})
+                return f"Go to: {target.get('displayName') or target.get('name') or goal[0]}", 0.0, False
         return f"Turn in: {q.get('completeNpc') or q.get('npc') or q['name']}", 1.0, True
 
     def refresh_pill(self):
@@ -1178,6 +1183,15 @@ class App:
     def quest_goal(self, qid):
         """Where a quest sends you when it isn't about hunting: (map, npc or None, what), from its
         guide (the NPC that lets you in, the place a hint names) or its NPC's words. None if unknown."""
+        from quest_travel import travel_entries
+        entries=travel_entries(qid,self.db.maps)
+        if entries:
+            reachable=[(self.distances().get(identity,99999),index,identity,text) for index,(identity,text) in enumerate(entries)]
+            _,_,identity,text=min(reachable)
+            return identity,None,'Entrance to Forgotten Hollow: '+text
+        screen_maps=getattr(self,'_screen_quest_maps',{}).get(qid,[])
+        if screen_maps:
+            return screen_maps[0],None,'Destination read from the in-game Quest Summary'
         q = self.db.quests[qid]
         own = {q.get("npc"), q.get("completeNpc")}
         for part in self.db.quest_guides.get(qid, []):
@@ -1203,6 +1217,20 @@ class App:
         steps), or, without one, what its NPC says when you accept it. NPCs and places are GPS links
         (route `key`: the quest's own, or e.g. "item" on the Items tab)."""
         p, key = (lambda n: widgets.px(self.root, n)), key or qid
+        from quest_travel import travel_entries
+        local_entries=travel_entries(qid,self.db.maps)
+        if local_entries:
+            label(body,'Travel to Forgotten Hollow',fg='gold',bg=bg,bold=True,size=9).pack(anchor='w',pady=(4,2))
+            for identity,instruction in local_entries:
+                name=self.db.maps[identity].get('displayName') or self.db.maps[identity].get('name',identity)
+                button(body,'GPS to entrance: '+name,lambda target=identity:self.start_route(key,target),
+                       bg='button',fg='green',size=8,wraplength=self.wrap(70),justify='left').pack(fill='x',pady=2)
+                label(body,instruction,fg='muted',bg=bg,size=8,wraplength=self.wrap(70),justify='left').pack(fill='x',pady=(0,4))
+        for identity in getattr(self,'_screen_quest_maps',{}).get(qid,[]):
+            if local_entries or identity not in self.db.maps:continue
+            name=self.db.maps[identity].get('displayName',identity)
+            button(body,'GPS · '+name,lambda target=identity:self.start_route(key,target),bg='button',fg='green',
+                   size=8,wraplength=self.wrap(70),tip='Map named in the in-game Quest Summary; route uses known portals.').pack(fill='x',pady=2)
         entries = self.db.quest_guides.get(qid) or []
         for part in entries[:2]:
             box = tk.Frame(body, bg=C["card_hi"])
@@ -1530,6 +1558,10 @@ class App:
             return
         for qid in active:
             self.render_card(qid)
+        parked=[qid for qid in self.state.get('unseen_quests',[]) if qid in self.db.quests]
+        if parked:
+            button(self.scroll.inner,f'Not visible in Quest Helper ({len(parked)})',self.open_unseen_quests,
+                   bg='bg',fg='muted',size=8,tip='Saved with progress intact; absence alone does not prove completion.').pack(fill='x',padx=6,pady=4)
         self.render_suggestions()
         tools = tk.Frame(self.scroll.inner, bg=C["bg"])
         tools.pack(fill="x", padx=6, pady=4)
@@ -1556,6 +1588,22 @@ class App:
                               (f"{source['exp']:,} EXP" if source['exp'] is not None else 'EXP not listed')
                               for source in reference['sources'])
             label(card, text, bg='card_hi', fg='muted', size=7, wraplength=self.wrap(55), justify='left').pack(anchor='w', padx=8, pady=(0, 5))
+
+    def open_unseen_quests(self):
+        window=self.ui_dialog('Quests no longer visible',height=450)
+        label(window,'These quests left the helper. Progress is saved; completion was not proven.',
+              fg='muted',wraplength=430,justify='left').pack(fill='x',padx=12)
+        area=ScrollArea(window);area.pack(fill='both',expand=True,padx=10,pady=8)
+        for qid in list(self.state.get('unseen_quests',[])):
+            if qid not in self.db.quests:continue
+            button(area.inner,'Restore · '+self.db.quests[qid]['name'],
+                   lambda identity=qid:self.restore_unseen_quest(identity,window),bg='card',wraplength=410,justify='left').pack(fill='x',pady=3)
+
+    def restore_unseen_quest(self,qid,window=None):
+        if qid in self.state.get('unseen_quests',[]):self.state['unseen_quests'].remove(qid)
+        if qid not in self.state['active']:self.state['active'].append(qid)
+        if window is not None:window.destroy()
+        self.save_state();self.render()
 
     def update_quest_references(self, result):
         tracker = getattr(self, 'visible_references', None)
@@ -3340,6 +3388,7 @@ class App:
             self.focus = None
             getattr(self, '_reads', {}).clear()
             getattr(self, '_gone', {}).clear()
+            self._chain_seen={}
             if references_changed and self.state.get('tab') == 'quests':
                 self.render()
             self.set_status("Auto sync waiting: MapleStory window not found")
@@ -3348,6 +3397,7 @@ class App:
             self.focus = None
             getattr(self, '_reads', {}).clear()
             getattr(self, '_gone', {}).clear()
+            self._chain_seen={}
             if references_changed and self.state.get('tab') == 'quests':
                 self.render()
             self.set_status('Game area covered: move overlapping windows to resume reading')
@@ -3384,6 +3434,12 @@ class App:
             if self._apply_location(result, self._confirmed) or references_changed:
                 self.render()
             return
+        # A partly covered helper must not be treated as proof that old quests vanished.
+        old_regions=self.focus or []
+        if result.get('occlusions') and old_regions:
+            from screen_visibility import intersection
+            if any(intersection(region,cover) for region in old_regions for cover in result['occlusions']):
+                result=dict(result,quest_obscured=True)
         if result["full"]:
             self.focus = result["regions"] or None
         elif not result["quests"] and not result.get('references'):
@@ -3392,21 +3448,34 @@ class App:
         # see-through in-game window OCRs a little differently each time, and acting on every
         # wobble would redraw the window every 2 seconds.
         confirm = self._confirmed if result["auto"] else (lambda key, value, needed=2: True)
+        seen=set(result['quests'])
+        for candidate in list(self._reads):
+            if candidate and candidate[0] in ('quest','tracked') and (candidate[1] not in seen or
+                    (candidate[0]=='tracked' and candidate[1] not in result['tracked'])):
+                self._reads.pop(candidate,None)
         if result.get("exp_bar"):
             self.on_exp_bar(result["exp_bar"], confirm)
         before = self._snapshot()
         new, changed_numbers = 0, []
         tracked = self.state["tracked"]
+        details=set(result.get('active_details') or [])
+        guidance_changed=False
         for qid in result["quests"]:
             live = qid in result["tracked"]
             if live and qid not in tracked and confirm(("tracked", qid), True):
                 tracked.append(qid)  # it's in the game's Quest Helper: track it live from now on
             # auto syncs add only Quest Helper quests; a manual sync adds whatever is on screen
             if qid not in self.state["active"]:
-                if (result["auto"] and qid not in tracked) or not confirm(("quest", qid), True):
+                if (result["auto"] and qid not in tracked and qid not in details) or not confirm(("quest", qid), True):
                     continue
                 self.state["active"].append(qid)
+                if qid in self.state.get('unseen_quests',[]):self.state['unseen_quests'].remove(qid)
                 new += 1
+            if qid in details and qid in self.state['active']:
+                if not hasattr(self,'_screen_quest_maps'):self._screen_quest_maps={}
+                value=result.get('summary_maps',{}).get(qid,[])
+                guidance_changed=guidance_changed or self._screen_quest_maps.get(qid)!=value
+                self._screen_quest_maps[qid]=value
             if qid in self.state["completed"]:
                 self.state["completed"].remove(qid)
             if qid not in tracked:
@@ -3469,8 +3538,8 @@ class App:
                 self.set_status(f"Synced from {where}: {len(result['quests'])} quests seen")
             else:
                 self.set_status("No quests on screen: open the in-game Quest Helper, not under this window")
-        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed):
-            if references_changed or self._structure() != self._structure(json.loads(before)):
+        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed):
+            if references_changed or turned_in or guidance_changed or self._structure() != self._structure(json.loads(before)):
                 self.render()  # quests, finished objectives or the map changed: rebuild
             else:
                 self.update_numbers(changed_numbers)  # only counts moved: change just those labels
@@ -3481,6 +3550,8 @@ class App:
         self.prefetch()
         self.trainer_tick()
         self.snap_to_corner()  # the game window may have moved
+        if self._structure()!=self._structure(json.loads(before)):
+            self.save_state()
 
     def _finished_between(self, noticed):
         """A gold line shows for a few seconds; one can come and go between two syncs, such as
@@ -3649,6 +3720,7 @@ class App:
             return
         tracked = [q for q in r["seen"] if q in r["tracked"]]
         self.state["active"] = tracked + [q for q in r["seen"] if q not in r["tracked"]]
+        self.state['unseen_quests']=[]
         self.state["tracked"] = tracked
         self._drop_gone_quest_routes()
         for key in ("progress", "done"):  # keep counts for quests that are still there
@@ -3666,10 +3738,30 @@ class App:
         whose objectives were all done was turned in, so it moves to completed (its follow-ups
         then show under suggestions); any other one just stops being tracked live.
         Returns the names of quests turned in."""
-        if not result["tracked"]:
+        if result.get('quest_obscured'):
             self._gone.clear()
+            self._chain_seen={}
             return []
         seen, turned_in = set(result["quests"]), []
+        from quest_lifecycle import required_ancestors
+        accepted=(set(result.get('tracked',[]))|set(result.get('active_details',[]))) & set(self.state['active'])
+        now=time.monotonic();generation=getattr(self,'_sync_generation',0)
+        previous=getattr(self,'_chain_seen',{})
+        samples={identity:(now,(previous[identity][1]+1 if identity in previous and
+                 0<=now-previous[identity][0]<=10 and previous[identity][2]==generation else 1),generation)
+                 for identity in accepted}
+        self._chain_seen=samples
+        confirmed={identity for identity,value in samples.items() if value[1]>=2}
+        proven=(required_ancestors(confirmed,self.db.quests)-seen) if result.get('full',True) else set()
+        for qid in dict.fromkeys(list(self.state['active'])+list(self.state.get('unseen_quests',[]))):
+            if qid in proven:
+                self._forget(qid)
+                if qid not in self.state['completed']:self.state['completed'].append(qid)
+                turned_in.append(self.db.quests[qid]['name'])
+                self._gone.pop(qid,None)
+        if not result.get('helper_visible',bool(result['tracked'])):
+            self._gone.clear()
+            return turned_in
         for qid in list(self.state["tracked"]):
             if qid in seen:
                 self._gone.pop(qid, None)
@@ -3691,6 +3783,12 @@ class App:
                 turned_in.append(self.db.quests[qid]["name"])
             else:
                 self.state["tracked"].remove(qid)
+                if qid in self.state['active']:
+                    self.state['active'].remove(qid)
+                    if qid not in self.state.setdefault('unseen_quests',[]):self.state['unseen_quests'].append(qid)
+                    if self.state.get('focus_quest')==qid:self.state.pop('focus_quest',None)
+                    cleanup=getattr(self,'_drop_gone_quest_routes',None)
+                    if cleanup:cleanup()
         return turned_in
 
     def _confirmed(self, key, value, needed=2):
@@ -3830,7 +3928,9 @@ class App:
     def _forget(self, qid):
         if self.state.get("focus_quest") == qid:
             self.state.pop("focus_quest")
-        self.state["active"].remove(qid)
+        if qid in self.state['active']:self.state["active"].remove(qid)
+        if qid in self.state.get('unseen_quests',[]):self.state['unseen_quests'].remove(qid)
+        getattr(self,'_screen_quest_maps',{}).pop(qid,None)
         self.state["done"].pop(qid, None)
         self.state["progress"].pop(qid, None)
         if qid in self.state["tracked"]:
