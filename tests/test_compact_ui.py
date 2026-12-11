@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='compact-ui-',dir=Path(__file__).parent)
     icons={key:ImageTk.getimage(a._companion_nav[key,False]).tobytes() for key,title in app.TABS}
     search_icon=ui_nav_icon(root,'search',False)
     check('Navigation icons are distinct and Party Quests is not a search icon',len(set(icons.values()))==5 and icons['pq']!=ImageTk.getimage(search_icon).tobytes())
-    check('Suggestions start folded',a.state['suggest_open'] is False)
+    check('Available suggestions shown on first journal-feature upgrade',a.state['suggest_open'] is True)
     check('Global search hidden initially',not a._companion_search.winfo_ismapped())
     check('Quest sources have a direct local keyboard shortcut',bool(root.bind('<Control-Shift-F>')))
     a.ui_focus_search();pump()

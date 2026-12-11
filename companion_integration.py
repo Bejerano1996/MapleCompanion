@@ -32,7 +32,7 @@ def apply_palette():
 
 def integrate(Base,core):
     apply_palette()
-    core['VERSION']='3.41.0-companion'
+    core['VERSION']='3.42.0-companion'
     core['HOVER_ALPHA']=1.0
     core['PANEL_SIZE']=(360,.5)
     core['MIN_W']=340
@@ -80,6 +80,9 @@ def integrate(Base,core):
                 self.state['panel_size']=[360,520]
                 self.state['suggest_open']=False
                 self.state['companion_compact_v2']=True
+            if not self.state.get('journal_suggestions_v1'):
+                self.state['suggest_open']=True
+                self.state['journal_suggestions_v1']=True
             super()._build()
             self.header.config(bg=C['header'])
             # Retain the Umbrale wordmark/sigil on a dark tile so its white strokes remain legible.

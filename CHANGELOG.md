@@ -1,3 +1,11 @@
+## 3.42
+
+- Read the selected Available / In Progress / Completed journal tab using OCR plus selected-tab color. Recover omitted white tab text only with an independently read QUEST header and a clear red tab. Reject covered, ambiguous and incomplete journal frames.
+- Import uniquely identified visible In Progress entries after confirmation, including selected truncated quest headers. Retain the complete journal crop for responsive follow-up reads; exclude journal offers from helper tracking.
+- Park saved active cards not confirmed in the current journal/helper view after two fresh coherent reads. Preserve progress and offer Restore; a scrolled-off quest is never marked completed from absence alone.
+- Read Available quests as suggestions only, including manual sync. Prioritize observed offers, label them Seen in Available, and show them even when cached prerequisites or routes are missing. Show suggestions on the first feature upgrade, then preserve the user's folding preference.
+- Reproduced the stale Embers in the Garden card on 3.41 and validated the fix with the supplied static journal image, isolated native widgets, OCR fixtures and EXP regressions. No live-game verification claimed.
+
 ## 3.41
 
 - Recognize accepted quest details with Quest Summary and Forfeit, including unique near-exact OCR titles and quests without counters. Helper headers allow zero-counter stages and an empty helper to be observed.

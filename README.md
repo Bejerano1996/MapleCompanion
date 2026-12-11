@@ -8,7 +8,7 @@ A compact MapleStory Classic overlay: your current objective, quests and GPS, wi
 - **Tabs:** quests, monsters, items, training and party quests. Hover an icon for its name.
 - **Search:** click the magnifier or press Ctrl+F. Escape closes the search row.
 - **Text size:** gear → 100%, 115% or 130%. Your choice is saved.
-- **Quest sync:** enable AUTO and show the in-game Quest Helper or an accepted Quest Summary. Uncertain missing quests are recoverable under Not visible in Quest Helper.
+- **Quest sync:** enable AUTO and show the in-game Quest Helper or an accepted Quest Summary. Visible In Progress entries are confirmed as accepted; Available entries stay suggestions. Uncertain saved quests are recoverable under Not confirmed in current view.
 - **GPS:** start a route from a quest or map. Guidance docks beside the game's minimap; expand it to see the intermediate maps.
 
 Suggestions start folded. EXP is a single line; **Details** opens the original EXP and party controls. **⊞** opens the optional session, route, reminders and saved-map tools. **¤** opens prices.

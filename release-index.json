@@ -1,6 +1,6 @@
 {
   "repository": "Bejerano1996/MapleCompanion",
-  "latest": "umbrale-v3.41",
+  "latest": "umbrale-v3.42",
   "versions": [
     {
       "tag": "maple-ui-source",
@@ -1831,6 +1831,24 @@
           "name": "Umbrale Companion 3.41 Source.zip",
           "sha256": "c120625f8e8268e659dd5d8b7372a5d2c8a001d0085d535da3bad0c142d50dd0",
           "size": 18497851
+        }
+      ]
+    },
+    {
+      "tag": "umbrale-v3.42",
+      "version": "3.42",
+      "family": "umbrale",
+      "source_available": true,
+      "assets": [
+        {
+          "name": "Umbrale Companion 3.42.zip",
+          "sha256": "4ebeeb5cb9d74dd10bceef395f8a4f0d69ea653333619a67fdb79513f593ed3c",
+          "size": 122685444
+        },
+        {
+          "name": "Umbrale Companion 3.42 Source.zip",
+          "sha256": "1ff6cbdf9785199d0b480ef91536a4270aab3c21ea824cb9f4507b4f9d14982d",
+          "size": 18506409
         }
       ]
     }

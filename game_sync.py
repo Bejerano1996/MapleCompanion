@@ -404,6 +404,14 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
         offsets += [offset] * len(versions)
     lines = screen_ocr.read_lines(*images, offsets=offsets)
     found = sync.match_quests(lines, db.quests)
+    from quest_journal import read_journal
+    journal=read_journal(img,lines,db.quests,covers)
+    if journal:
+        found.update({identity:1.0 for identity in journal['visible']})
+    helper_lines=lines
+    if journal:
+        left,top,right,bottom=journal['window_box']
+        helper_lines=[line for line in lines if not (left<=line['x']<=right and top<=line['y']<=bottom)]
     references = []
     reference_index = getattr(db, 'reference_index', None)
     if reference_index is not None:
@@ -419,19 +427,21 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
         focus_found[key] = 1.0
         focus_quests[key] = {'name': reference['name']}
     active_details,summary_text=sync.active_summary(lines,found,db.quests)
+    if journal and journal['mode']!='in progress':active_details=set()
+    if journal and journal['selected']:active_details.add(journal['selected'])
     from quest_travel import map_mentions
     summary_maps={identity:map_mentions(text,db.maps) for identity,text in summary_text.items()}
-    helper_visible=bool(sync.tracked_quests(lines,focus_found,focus_quests)) or sync.helper_header_visible(lines)
+    helper_visible=bool(sync.tracked_quests(helper_lines,focus_found,focus_quests)) or sync.helper_header_visible(helper_lines)
     return {"quests": list(found), "references": references, "progress": progress, "window": box is not None,
             "auto": auto, "full": not regions, **where,
-            "tracked": list(sync.tracked_quests(lines, found, db.quests)),
-            'active_details':list(active_details),'summary_maps':summary_maps,
+            "tracked": list(sync.tracked_quests(helper_lines, found, db.quests)),
+            'active_details':list(active_details),'summary_maps':summary_maps,'journal':journal,
             'helper_visible':helper_visible,'occlusions':covers,
             "notices": read_notices(img) if box else [],
             "exp_bar": read_exp_bar(img) if box and exp_bar else None,
             "quest_window": sync.quest_window_open(lines),
             "regions": None if regions or not box else
-            sync.focus_regions(lines, focus_found, focus_quests, map_id, db.maps, img.size)}
+            ([journal['window_box']] if journal else []) + sync.focus_regions(lines, focus_found, focus_quests, map_id, db.maps, img.size)}
 
 
 class HotkeyThread(threading.Thread):

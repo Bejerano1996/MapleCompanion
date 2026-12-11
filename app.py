@@ -1560,7 +1560,7 @@ class App:
             self.render_card(qid)
         parked=[qid for qid in self.state.get('unseen_quests',[]) if qid in self.db.quests]
         if parked:
-            button(self.scroll.inner,f'Not visible in Quest Helper ({len(parked)})',self.open_unseen_quests,
+            button(self.scroll.inner,f'Not confirmed in current view ({len(parked)})',self.open_unseen_quests,
                    bg='bg',fg='muted',size=8,tip='Saved with progress intact; absence alone does not prove completion.').pack(fill='x',padx=6,pady=4)
         self.render_suggestions()
         tools = tk.Frame(self.scroll.inner, bg=C["bg"])
@@ -1591,7 +1591,7 @@ class App:
 
     def open_unseen_quests(self):
         window=self.ui_dialog('Quests no longer visible',height=450)
-        label(window,'These quests left the helper. Progress is saved; completion was not proven.',
+        label(window,'These saved quests were not confirmed in the visible journal/helper. They may be off-screen. Progress is saved; completion was not proven.',
               fg='muted',wraplength=430,justify='left').pack(fill='x',padx=12)
         area=ScrollArea(window);area.pack(fill='both',expand=True,padx=10,pady=8)
         for qid in list(self.state.get('unseen_quests',[])):
@@ -1639,24 +1639,26 @@ class App:
         level, dist = self.state["level"], self.distances()
         by_value = (sort or self.state.get("suggest_sort", "value")) == "value"
         hidden = set(self.state.get("hidden_suggestions", []))
+        observed=set(self.state.get('observed_available_quests',[]))-set(self.state['active'])-set(self.state['completed'])
         picks = []
         for q in self.db.quests.values():
             jobs = q.get("jobReq") or []
-            if (q["id"] in self.state["active"] or q["id"] in hidden or not self.available(q)
+            if (q["id"] in self.state["active"] or q["id"] in hidden or
+                    (q["id"] not in observed and (not self.available(q)
                     or (jobs and not (jobs == ["Beginner"] and level < 10))
                     or q.get("endDate") or q.get("isDaily")
-                    or (q.get("levelMin") or 0) < level - 20):
+                    or (q.get("levelMin") or 0) < level - 20))):
                 continue
             nm = npc_map(self.db, q.get("npc"))
             away = dist.get(nm["mapId"]) if nm else None
             value = self.quest_value(q) if by_value else None
             if by_value:
-                if value is None:
-                    continue  # can't get there (yet)
-                key = (-value["score"], value["minutes"])
+                if value is None and q['id'] not in observed:
+                    continue  # can't get there (yet), unless actually seen as available
+                key = (-value["score"], value["minutes"]) if value else (0,999)
             else:
                 key = (away if away is not None else 999, -(q.get("exp") or 0))
-            picks.append((key, q, nm, away, value))
+            picks.append(((0 if q["id"] in observed else 1,*key), q, nm, away, value))
         picks.sort(key=lambda p: p[0])
         # tiered quests share a name ("Donating to Henesys" x5): offer each name once, and at
         # most two per quest giver, so the list stays varied
@@ -1705,6 +1707,8 @@ class App:
              bg="bg", fg="gold", size=9).pack(side="left")
         if not open_:
             return
+        label(self.scroll.inner,'Show the Available tab in game to read its visible quests. Other suggestions use your level and known requirements.',
+              fg='muted',size=8,wraplength=self.wrap(60),justify='left',padx=10).pack(anchor='w',pady=(2,4))
         sort = self.state.get("suggest_sort", "value")
         head = tk.Frame(self.scroll.inner, bg=C["bg"])  # own line: in a narrow window they covered the title
         head.pack(fill="x", padx=6)
@@ -1732,6 +1736,7 @@ class App:
             # one short line (level, distance, EXP, time); who gives it and the details on hover
             far = "" if away is None else " · here" if away == 0 else f" · {away} away"
             short = f"Lv {q.get('levelMin') or 0}{far} · {q.get('exp', 0):,} EXP"
+            if q['id'] in self.state.get('observed_available_quests',[]):short='Seen in Available · '+short
             if q.get("mesos"):
                 short += f" · {q['mesos']:,} m"
             if quest_rank.reward_items(q):
@@ -3458,9 +3463,13 @@ class App:
         before = self._snapshot()
         new, changed_numbers = 0, []
         tracked = self.state["tracked"]
-        details=set(result.get('active_details') or [])
+        journal=result.get('journal') or {}
+        journal_active=set(journal.get('visible',[])) if journal.get('mode')=='in progress' else set()
+        details=set(result.get('active_details') or [])|journal_active
         guidance_changed=False
         for qid in result["quests"]:
+            if journal.get('mode') in ('available','completed') and qid in journal.get('visible',[]):
+                continue  # offers/history are not accepted quests, even during manual sync
             live = qid in result["tracked"]
             if live and qid not in tracked and confirm(("tracked", qid), True):
                 tracked.append(qid)  # it's in the game's Quest Helper: track it live from now on
@@ -3525,6 +3534,7 @@ class App:
                 done.discard(i)
             if sorted(done) != self.state["done"].get(qid, []):
                 self.state["done"][qid] = sorted(done)
+        journal_changed = self.reconcile_journal(result)
         turned_in = self._check_gone(result)
         moved = self._apply_location(result, confirm)
         # auto syncs stay silent unless something new shows up, so the window doesn't "tick"
@@ -3538,8 +3548,8 @@ class App:
                 self.set_status(f"Synced from {where}: {len(result['quests'])} quests seen")
             else:
                 self.set_status("No quests on screen: open the in-game Quest Helper, not under this window")
-        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed):
-            if references_changed or turned_in or guidance_changed or self._structure() != self._structure(json.loads(before)):
+        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed or journal_changed):
+            if references_changed or turned_in or guidance_changed or journal_changed or self._structure() != self._structure(json.loads(before)):
                 self.render()  # quests, finished objectives or the map changed: rebuild
             else:
                 self.update_numbers(changed_numbers)  # only counts moved: change just those labels
@@ -3550,7 +3560,7 @@ class App:
         self.prefetch()
         self.trainer_tick()
         self.snap_to_corner()  # the game window may have moved
-        if self._structure()!=self._structure(json.loads(before)):
+        if journal_changed or self._structure()!=self._structure(json.loads(before)):
             self.save_state()
 
     def _finished_between(self, noticed):
@@ -3732,6 +3742,43 @@ class App:
         self.render(keep_scroll=False)
         self.prefetch()
 
+    def reconcile_journal(self,result):
+        """Confirmed visible journal entries separate accepted quests from offers.
+
+        A partial/scrolled list never proves completion: unverified saved cards
+        are parked with their progress, available through Restore.
+        """
+        journal=result.get('journal') or {}
+        now=time.monotonic()
+        if not journal or journal.get('mode')!=getattr(self,'_journal_mode',None) or now-getattr(self,'_journal_stamp',now)>10:
+            for key in list(self._reads):
+                if key and key[0]=='journal':self._reads.pop(key,None)
+        self._journal_stamp=now
+        self._journal_mode=journal.get('mode')
+        if not journal or not (result.get('full',False) or journal.get('complete_frame')):return False
+        mode=journal.get('mode');visible=set(journal.get('visible') or [])
+        if mode not in ('available','in progress') or not visible:return False
+        if not self._confirmed(('journal',mode),tuple(sorted(visible)),2):return False
+        changed=False
+        if mode=='available':
+            previous=self.state.get('observed_available_quests',[])
+            observed=list(dict.fromkeys(previous+sorted(visible)))
+            changed=observed!=previous
+            self.state['observed_available_quests']=observed
+            if changed:self.state['suggest_open']=True
+        accepted=(set(result.get('tracked',[]))|set(result.get('active_details',[])))
+        if mode=='in progress':accepted|=visible
+        for qid in list(self.state['active']):
+            if (mode=='in progress' and qid not in accepted) or (mode=='available' and qid in visible):
+                self.state['active'].remove(qid)
+                if qid in self.state['tracked']:self.state['tracked'].remove(qid)
+                if qid not in self.state.setdefault('unseen_quests',[]):self.state['unseen_quests'].append(qid)
+                if self.state.get('focus_quest')==qid:self.state.pop('focus_quest',None)
+                changed=True
+        if changed:
+            self._drop_gone_quest_routes()
+        return changed
+
     def _check_gone(self, result):
         """Notice LIVE quests that left the game's Quest Helper. Only judged while the helper is
         on screen (it showed other quests this sync). After GONE_AFTER syncs in a row: a quest
@@ -3744,7 +3791,9 @@ class App:
             return []
         seen, turned_in = set(result["quests"]), []
         from quest_lifecycle import required_ancestors
-        accepted=(set(result.get('tracked',[]))|set(result.get('active_details',[]))) & set(self.state['active'])
+        journal=result.get('journal') or {}
+        journal_active=set(journal.get('visible',[])) if journal.get('mode')=='in progress' else set()
+        accepted=(set(result.get('tracked',[]))|set(result.get('active_details',[]))|journal_active) & set(self.state['active'])
         now=time.monotonic();generation=getattr(self,'_sync_generation',0)
         previous=getattr(self,'_chain_seen',{})
         samples={identity:(now,(previous[identity][1]+1 if identity in previous and
