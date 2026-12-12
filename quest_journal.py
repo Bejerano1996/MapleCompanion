@@ -19,7 +19,7 @@ def _red_share(image,line):
     return sum(r>120 and r>g*1.35 and r>b*1.25 for r,g,b in pixels)/max(1,len(pixels))
 
 
-def read_journal(image,lines,quests,covers=()):
+def read_journal(image,lines,quests,covers=(),db=None):
     """Require the three tabs, one visibly red selected tab, and a journal footer.
 
     Returns visible IDs only. Absence is not proof of quest completion.
@@ -97,8 +97,40 @@ def read_journal(image,lines,quests,covers=()):
                 if right<line['x']<right+500 and first['y']<line['y']<first['y']+85:
                     candidate=unique_title(line['text'],quests)
                     if candidate in visible:detail=candidate;break
-        # Filtering this rectangle out of helper OCR avoids counting journal offers as live quests.
+        # Bind a game's chain title to its exact current step only when the selected
+        # blue list row and blue detail header agree and matching counters corroborate it.
         full_right=max(right,max((line['x']+line['w']+20 for line in footers),default=right))
-        return dict(mode=mode,visible=visible,selected=detail,list_box=box,complete_frame=True,
+        headings=[line for line in lines if normalized(line['text'])=='quest summary' and
+                  right<line['x']<full_right and top<line['y']<bottom]
+        detail_region=None;chain_title=None
+        if mode=='in progress' and headings and any(footer_label(line['text'])=='forfeit' for line in footers):
+            heading=headings[0]
+            detail_region=(heading['x']-15,heading['y']+heading['h'],full_right-15,bottom)
+            if not detail and db is not None:
+                def blue(line):
+                    x,y,w,h=(line[k] for k in ('x','y','w','h'))
+                    pixels=list(image.crop((int(x-3),int(y-2),int(x+w+3),int(y+h+2))).convert('RGB').getdata())
+                    return sum(b>80 and b>r*1.25 and g>r*1.1 for r,g,b in pixels)/max(1,len(pixels))>.15
+                rows=[line for line in lines if left<=line['x']<right and top<line['y']<bottom and blue(line)]
+                headers=[line for line in lines if right<line['x']<full_right and first['y']<line['y']<first['y']+85 and blue(line)]
+                matched=[]
+                for row_line in rows:
+                    name=normalized(row_line['text'])
+                    if len(name)<8:continue
+                    for header in headers:
+                        title=normalized(header['text'])
+                        if title==name or (title.endswith(' '+name) and len(title)-len(name)<=2):matched.append(row_line['text'])
+                if matched:
+                    from quest_details import readings
+                    candidates=set()
+                    for line in lines:
+                        if not (right<line['x']<full_right and heading['y']+heading['h']<line['y']<bottom):continue
+                        for identity,quest in quests.items():
+                            if normalized(line['text']) in aliases(quest['name']) and readings(lines,quest,db,detail_region,covers):candidates.add(identity)
+                    if len(candidates)==1:
+                        detail=next(iter(candidates));chain_title=matched[0]
+                        if detail not in visible:visible.append(detail)
+        # Filtering this rectangle out of helper OCR avoids counting journal offers as live quests.
+        return dict(mode=mode,visible=visible,selected=detail,chain_title=chain_title,detail_region=detail_region,list_box=box,complete_frame=True,
                     window_box=(max(0,left-20),max(0,first['y']-60),full_right,footer['y']+footer['h']+12))
     return None

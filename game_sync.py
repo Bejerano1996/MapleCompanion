@@ -403,9 +403,15 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
         images += versions
         offsets += [offset] * len(versions)
     lines = screen_ocr.read_lines(*images, offsets=offsets)
+    # A selected detail can be omitted by whole-window OCR even though its text is
+    # clear. Retry only the bounded detail area, still using the masked game image.
+    from quest_details import ocr_regions,readings
+    for region in ocr_regions(lines,img.size):
+        extra=screen_ocr.read_lines(*screen_ocr.passes(img.crop(region)),offsets=[region[:2]]*3)
+        lines.extend(extra)
     found = sync.match_quests(lines, db.quests)
     from quest_journal import read_journal
-    journal=read_journal(img,lines,db.quests,covers)
+    journal=read_journal(img,lines,db.quests,covers,db=db)
     if journal:
         found.update({identity:1.0 for identity in journal['visible']})
     helper_lines=lines
@@ -417,7 +423,12 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
     if reference_index is not None:
         reference_index.update(db.reference_catalogs)
         references = reference_index.match(lines, db.quests.values())
-    progress = {qid: sync.read_progress(lines, db.quests[qid], db) for qid in found}
+    progress = {qid: sync.read_progress(helper_lines, db.quests[qid], db) for qid in found}
+    detail_objectives={}
+    if journal and journal.get('selected') and journal.get('detail_region'):
+        qid=journal['selected']
+        detail_objectives[qid]=readings(lines,db.quests[qid],db,journal['detail_region'],covers)
+        progress[qid]={i:row['have'] for i,row in detail_objectives[qid].items()}
     if not box:  # whole screen: only a street + map name pair counts, never a lone name
         where["map"] = map_id = sync.match_map(lines, db.maps, anchored_only=True)
     focus_found, focus_quests = dict(found), dict(db.quests)
@@ -435,7 +446,7 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
     return {"quests": list(found), "references": references, "progress": progress, "window": box is not None,
             "auto": auto, "full": not regions, **where,
             "tracked": list(sync.tracked_quests(helper_lines, found, db.quests)),
-            'active_details':list(active_details),'summary_maps':summary_maps,'journal':journal,
+            'active_details':list(active_details),'summary_maps':summary_maps,'journal':journal,'detail_objectives':detail_objectives,
             'helper_visible':helper_visible,'occlusions':covers,
             "notices": read_notices(img) if box else [],
             "exp_bar": read_exp_bar(img) if box and exp_bar else None,

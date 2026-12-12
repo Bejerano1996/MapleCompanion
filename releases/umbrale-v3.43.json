@@ -1,0 +1,18 @@
+{
+  "tag": "umbrale-v3.43",
+  "version": "3.43",
+  "family": "umbrale",
+  "source_available": true,
+  "assets": [
+    {
+      "name": "Umbrale Companion 3.43.zip",
+      "sha256": "eec985972e270d6381a043c1a5192645da891a9e67ff7aefbd374d43670609f4",
+      "size": 122695710
+    },
+    {
+      "name": "Umbrale Companion 3.43 Source.zip",
+      "sha256": "22e7b7001e2719474813a904802a5104005e5562d38ac6e33a193be24f822085",
+      "size": 18515724
+    }
+  ]
+}

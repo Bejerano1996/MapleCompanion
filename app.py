@@ -1408,6 +1408,7 @@ class App:
                             "gold")
         else:
             self.set_status("Following the game (AUTO)")
+        self.restore_game_targets()
         self.state["active"] = [q for q in self.state["active"] if q in self.db.quests]
         self.refresh_map_label()
         self.set_tab(self.state["tab"])
@@ -1861,7 +1862,9 @@ class App:
         arrow.pack(side="left")
         npc=self.db.npc(q.get("npc") or "")
         if npc:portrait(self,head,"npc",npc["id"],npc.get("name") or q["npc"],C[bg],28)
-        title = label(head, q["name"], fg="gold", bg=bg, bold=True, anchor="w", justify="left",
+        chain=self.state.get('quest_labels',{}).get(qid)
+        shown_title=f"{chain} · {q['name']}" if chain and chain!=q['name'] else q['name']
+        title = label(head, shown_title, fg="gold", bg=bg, bold=True, anchor="w", justify="left",
                       wraplength=self.panel_width() - p(130), cursor="hand2")
         title.pack(side="left", fill="x", expand=True)
         for w in (head, arrow, title):
@@ -3470,6 +3473,8 @@ class App:
         for qid in result["quests"]:
             if journal.get('mode') in ('available','completed') and qid in journal.get('visible',[]):
                 continue  # offers/history are not accepted quests, even during manual sync
+            if journal and qid not in details and qid not in result['tracked']:
+                continue  # journal prose is not an accepted quest title
             live = qid in result["tracked"]
             if live and qid not in tracked and confirm(("tracked", qid), True):
                 tracked.append(qid)  # it's in the game's Quest Helper: track it live from now on
@@ -3487,8 +3492,8 @@ class App:
                 self._screen_quest_maps[qid]=value
             if qid in self.state["completed"]:
                 self.state["completed"].remove(qid)
-            if qid not in tracked:
-                continue  # live counts only for quests in the game's Quest Helper
+            if qid not in tracked and qid not in details:
+                continue  # counts require helper or independently accepted selected detail
             q = self.db.quests[qid]
             saved = self.state["progress"].setdefault(qid, {})
             done = self.done_steps(qid)
@@ -3510,6 +3515,7 @@ class App:
                     done.discard(i)
             if sorted(done) != self.state["done"].get(qid, []):
                 self.state["done"][qid] = sorted(done)
+        detail_changed=self.apply_detail_readings(result)
         # the gold lines the game shows on a kill or a pickup ("Jr. Necki 12 / 20"): counts for
         # any quest on the list, also ones not in the game's Quest Helper
         noticed = self.notice_progress(result.get("notices") or [])
@@ -3548,8 +3554,8 @@ class App:
                 self.set_status(f"Synced from {where}: {len(result['quests'])} quests seen")
             else:
                 self.set_status("No quests on screen: open the in-game Quest Helper, not under this window")
-        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed or journal_changed):
-            if references_changed or turned_in or guidance_changed or journal_changed or self._structure() != self._structure(json.loads(before)):
+        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed or journal_changed or detail_changed):
+            if references_changed or turned_in or guidance_changed or journal_changed or detail_changed or self._structure() != self._structure(json.loads(before)):
                 self.render()  # quests, finished objectives or the map changed: rebuild
             else:
                 self.update_numbers(changed_numbers)  # only counts moved: change just those labels
@@ -3560,7 +3566,7 @@ class App:
         self.prefetch()
         self.trainer_tick()
         self.snap_to_corner()  # the game window may have moved
-        if journal_changed or self._structure()!=self._structure(json.loads(before)):
+        if journal_changed or detail_changed or self._structure()!=self._structure(json.loads(before)):
             self.save_state()
 
     def _finished_between(self, noticed):
@@ -3706,9 +3712,23 @@ class App:
 
     def _on_reset_read(self, result):
         r = self.resetting
-        if result["quest_window"]:
-            r["window_seen"] = True
-        fresh = [q for q in result["quests"] if q not in r["seen"]]
+        journal=result.get('journal') or {}
+        if journal and journal.get('mode')!='in progress':
+            r['detail_reads']=[]
+            self._reset_message('Select In Progress in the game; offers/history are not accepted quests')
+            if time.time()-r['started']>RESET_TIMEOUT_S:self._finish_reset()
+            return
+        accepted=set(result.get('tracked',[]))|set(result.get('active_details',[]))
+        if journal.get('mode')=='in progress':accepted|=set(journal.get('visible',[]))
+        if result['quest_window'] and accepted:r['window_seen']=True
+        if journal.get('selected') and result.get('detail_objectives'):
+            observed=time.monotonic()
+            buffer=[row for row in r.get('detail_reads',[]) if 0<=observed-row['_detail_observed_at']<=10]
+            buffer.append(dict(result,_detail_observed_at=observed,_detail_generation=getattr(self,'_sync_generation',0)))
+            r['detail_reads']=buffer[-3:]
+        elif result['quest_window']:
+            r['detail_reads']=[]
+        fresh = [q for q in result["quests"] if q in accepted and q not in r["seen"]]
         r["seen"] += fresh
         r["tracked"] |= set(result["tracked"])
         r["idle"] = 0 if fresh else r["idle"] + 1
@@ -3738,9 +3758,74 @@ class App:
         self.state["expanded"] = tracked[0] if tracked else None
         self.focus = None
         self._reads.clear()
-        self.set_status(f"Read {len(r['seen'])} quests ({len(tracked)} live). You can close the Quest window.")
+        self._last_detail_selection=None
+        for observed in r.get('detail_reads',[]):self.apply_detail_readings(observed)
+        self.save_state()
+        self.set_status(f"Read {len(r['seen'])} accepted quests · {len(tracked)} in Quest Helper")
         self.render(keep_scroll=False)
         self.prefetch()
+
+    def restore_game_targets(self):
+        """Copy validated per-character game requirements into this runtime only."""
+        quests=dict(self.db.quests)
+        for qid,targets in self.state.get('game_quest_targets',{}).items():
+            quest=quests.get(qid)
+            if not quest or not isinstance(targets,dict):continue
+            needs=[dict(need) for need in quest.get('need') or []]
+            for key,target in targets.items():
+                if not isinstance(target,dict) or not str(key).isdigit():continue
+                index=int(key);count=target.get('count')
+                if (index<len(needs) and target.get('name')==needs[index].get('name') and
+                        isinstance(count,int) and not isinstance(count,bool) and 1<=count<=100000):needs[index]['count']=count
+            quests[qid]={**quest,'need':needs}
+        self.db.quests=quests
+
+    def apply_detail_readings(self,result):
+        """Fresh selected-detail evidence can supersede stale cached objective targets."""
+        journal=result.get('journal') or {};qid=journal.get('selected')
+        now=time.monotonic();generation=getattr(self,'_sync_generation',0)
+        observed=result.get('_detail_observed_at',now)
+        if not 0<=now-observed<=10 or result.get('_detail_generation',generation)!=generation:
+            for key in list(self._reads):
+                if key and str(key[0]).startswith('detail'):self._reads.pop(key,None)
+            return False
+        context=(qid,generation)
+        if (not qid or context!=getattr(self,'_detail_context',None) or
+                not 0<=observed-getattr(self,'_detail_stamp',observed)<=10):
+            for key in list(self._reads):
+                if key and str(key[0]).startswith('detail'):self._reads.pop(key,None)
+        self._detail_context=context;self._detail_stamp=observed
+        if journal.get('mode')!='in progress' or not qid or qid not in self.db.quests:return False
+        selected=self._confirmed(('detail-selection',qid),True,2)
+        changed=False
+        current_indices=set(result.get('detail_objectives',{}).get(qid,{}))
+        for key in list(self._reads):
+            if key and key[0]=='detail-counter' and key[2] not in current_indices:self._reads.pop(key,None)
+        if selected and qid in self.state['active']:
+            chain=journal.get('chain_title')
+            if isinstance(chain,str) and 1<=len(chain)<=150 and self.state.get('quest_labels',{}).get(qid)!=chain:
+                self.state.setdefault('quest_labels',{})[qid]=chain;changed=True
+            if qid!=getattr(self,'_last_detail_selection',None):
+                self._last_detail_selection=qid
+                if not self.focused():self.state['expanded']=qid;changed=True
+        for index,reading in result.get('detail_objectives',{}).get(qid,{}).items():
+            if not isinstance(index,int) or not 0<=index<len(self.db.quests[qid].get('need') or []):continue
+            have,target=reading.get('have'),reading.get('need')
+            if not isinstance(have,int) or not isinstance(target,int) or not 0<=have<=1000000000 or not 1<=target<=100000:continue
+            needed=3 if have>=target and index not in self.done_steps(qid) else 2
+            confirmed=self._confirmed(('detail-counter',qid,index),(have,target),needed)
+            if not confirmed or qid not in self.state['active']:continue
+            objective=self.db.quests[qid]['need'][index]
+            if objective.get('count',1)!=target:
+                self.state.setdefault('game_quest_targets',{}).setdefault(qid,{})[str(index)]=dict(name=objective['name'],count=target)
+                self.restore_game_targets();changed=True
+            saved=self.state['progress'].setdefault(qid,{})
+            if saved.get(str(index))!=have:saved[str(index)]=have;changed=True
+            done=self.done_steps(qid)
+            if have>=target:done.add(index)
+            else:done.discard(index)
+            if sorted(done)!=self.state['done'].get(qid,[]):self.state['done'][qid]=sorted(done);changed=True
+        return changed
 
     def reconcile_journal(self,result):
         """Confirmed visible journal entries separate accepted quests from offers.
@@ -3800,7 +3885,10 @@ class App:
                  0<=now-previous[identity][0]<=10 and previous[identity][2]==generation else 1),generation)
                  for identity in accepted}
         self._chain_seen=samples
-        confirmed={identity for identity,value in samples.items() if value[1]>=2}
+        from quest_details import cached_chain_agrees
+        labels=self.state.get('quest_labels',{})
+        confirmed={identity for identity,value in samples.items() if value[1]>=2 and
+                   cached_chain_agrees(self.db.quests.get(identity,{}),labels.get(identity))}
         proven=(required_ancestors(confirmed,self.db.quests)-seen) if result.get('full',True) else set()
         for qid in dict.fromkeys(list(self.state['active'])+list(self.state.get('unseen_quests',[]))):
             if qid in proven:
@@ -4034,11 +4122,15 @@ class App:
         """Quests you've done: the ones completed in this app, plus everything that had to be
         finished before a quest you have or did (Bringing a Mirror to Heena on your list means
         Borrowing Sera's Mirror is done, even if you never marked it here)."""
-        key = (tuple(self.state["active"]), tuple(self.state["completed"]))
+        labels=self.state.get("quest_labels",{})
+        key = (tuple(self.state["active"]), tuple(self.state["completed"]),tuple(sorted(labels.items())))
         if self._done_cache[0] != key:
             done, todo = set(self.state["completed"]), list(self.state["active"]) + list(self.state["completed"])
             while todo:
-                q = self.db.quests.get(todo.pop())
+                identity=todo.pop()
+                q = self.db.quests.get(identity)
+                from quest_details import cached_chain_agrees
+                if q and not cached_chain_agrees(q,labels.get(identity)):continue
                 for r in self.prerequisites(q) if q else []:
                     if r not in done:
                         done.add(r)

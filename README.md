@@ -8,6 +8,7 @@ A compact MapleStory Classic overlay: your current objective, quests and GPS, wi
 - **Tabs:** quests, monsters, items, training and party quests. Hover an icon for its name.
 - **Search:** click the magnifier or press Ctrl+F. Escape closes the search row.
 - **Text size:** gear → 100%, 115% or 130%. Your choice is saved.
+- **Visible quest details:** confirmed in-game counters can correct stale cached targets; chain and current step are shown together. Hidden counters still require visible game evidence.
 - **Quest sync:** enable AUTO and show the in-game Quest Helper or an accepted Quest Summary. Visible In Progress entries are confirmed as accepted; Available entries stay suggestions. Uncertain saved quests are recoverable under Not confirmed in current view.
 - **GPS:** start a route from a quest or map. Guidance docks beside the game's minimap; expand it to see the intermediate maps.
 

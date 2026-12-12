@@ -1,3 +1,13 @@
+## 3.43
+
+- Retry bounded masked Quest Summary crops when whole-game OCR omits footer buttons or objective counters.
+- Bind a renamed in-game chain header to an exact current step only when the selected blue list row/header agree and matching objective counters corroborate the step. Show chain and step together without changing the canonical catalog title.
+- Read accepted selected-detail progress even outside Quest Helper. Confirm observed requirement targets separately from the stale catalog, apply a copy in the current runtime, and preserve validated per-character target observations across reloads. The cached catalog remains untouched.
+- Prioritize the freshly confirmed selected detail in the title-row objective unless the user pinned another quest.
+- Apply the same detail logic to Sync quests / Reset, with fresh captured evidence only. Do not import Available, Completed or prose-only titles as accepted journal entries.
+- A differently named observed chain cannot prove old cached prerequisites completed. Preserve normal prerequisite logic for corroborated existing chains.
+- Reproduced the supplied Echoes of the Past / Natural Adhesive image: cached 50 versus visible 0/40 Raffles, plus 58/25 Raffle Petals. Verified static-image full/cropped sequences, AUTO and Reset native widgets, recorded OCR and EXP regressions. No live-game verification claimed.
+
 ## 3.42
 
 - Read the selected Available / In Progress / Completed journal tab using OCR plus selected-tab color. Recover omitted white tab text only with an independently read QUEST header and a clear red tab. Reject covered, ambiguous and incomplete journal frames.
