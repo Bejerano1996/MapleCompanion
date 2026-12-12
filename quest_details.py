@@ -3,7 +3,7 @@ import re
 from quest_references import normalized
 from screen_visibility import intersection
 
-PAIR=re.compile(r'(?:^|\s)([0-9][0-9,]*|O)(?:\s*[/|]\s*|\s+)([0-9][0-9,]*)\s*$',re.I)
+PAIR=re.compile(r'(?:^|\s)([0-9][0-9,]*|O)(?:\s*[/|]\s*|\s+[fF]\s+|\s+)([0-9][0-9,]*)\s*$',re.I)
 
 def ocr_regions(lines,size):
     regions=[]

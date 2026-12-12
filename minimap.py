@@ -70,11 +70,15 @@ def render_minimap(db, map_id, mob_id=None, npc_name=None, exit_portal=None):
     """Minimap image with markers: gold star = NPC, red dots = monster spawns, small blue dots
     = portals. The portal to take next (or the NPC to talk to) gets a big yellow callout,
     "ENTER" / "TALK". Coordinates come from meowdb's map data (background)."""
-    detail = db.map_detail(map_id)
+    pair=db.minimap_pair(map_id) if hasattr(db,'minimap_pair') else None
+    if pair is None and hasattr(db,'minimap_pair'):
+        db.minimap_png(map_id)
+        pair=db.minimap_pair(map_id)
+    detail = pair[1] if pair else db.map_detail(map_id)
     if not (detail and detail.get("hasMinimapImage") and detail.get("minimapWidth")
             and detail.get("minimapHeight")):
         return None
-    art = Image.open(db.minimap_png(map_id)).convert("RGBA")
+    art = Image.open(pair[0] if pair else db.minimap_png(map_id)).convert("RGBA")
     scale = min(MINIMAP_WIDTH / art.width, MINIMAP_MAX_HEIGHT / art.height)
     art = art.resize((max(1, int(art.width * scale)), max(1, int(art.height * scale))), Image.NEAREST)
     w, h = art.size

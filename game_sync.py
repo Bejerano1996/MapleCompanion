@@ -428,6 +428,12 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
     if journal and journal.get('selected') and journal.get('detail_region'):
         qid=journal['selected']
         detail_objectives[qid]=readings(lines,db.quests[qid],db,journal['detail_region'],covers)
+        if not detail_objectives[qid]:
+            x,y,right,bottom=journal['detail_region']
+            summary=(round(x+3),round(max(0,y-10)),round(right-3),round(min(bottom,y+100)))
+            extra=screen_ocr.read_lines(*screen_ocr.passes(img.crop(summary)),offsets=[summary[:2]]*3)
+            lines.extend(extra)
+            detail_objectives[qid]=readings(extra,db.quests[qid],db,journal['detail_region'],covers)
         progress[qid]={i:row['have'] for i,row in detail_objectives[qid].items()}
     if not box:  # whole screen: only a street + map name pair counts, never a lone name
         where["map"] = map_id = sync.match_map(lines, db.maps, anchored_only=True)
@@ -440,6 +446,8 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
     active_details,summary_text=sync.active_summary(lines,found,db.quests)
     if journal and journal['mode']!='in progress':active_details=set()
     if journal and journal['selected']:active_details.add(journal['selected'])
+    from screen_quests import extract
+    screen_quests=extract(img,lines,journal,db.quests,covers)
     from quest_travel import map_mentions
     summary_maps={identity:map_mentions(text,db.maps) for identity,text in summary_text.items()}
     helper_visible=bool(sync.tracked_quests(helper_lines,focus_found,focus_quests)) or sync.helper_header_visible(helper_lines)
@@ -447,7 +455,7 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
             "auto": auto, "full": not regions, **where,
             "tracked": list(sync.tracked_quests(helper_lines, found, db.quests)),
             'active_details':list(active_details),'summary_maps':summary_maps,'journal':journal,'detail_objectives':detail_objectives,
-            'helper_visible':helper_visible,'occlusions':covers,
+            'helper_visible':helper_visible,'occlusions':covers,'screen_quests':screen_quests,
             "notices": read_notices(img) if box else [],
             "exp_bar": read_exp_bar(img) if box and exp_bar else None,
             "quest_window": sync.quest_window_open(lines),
@@ -480,3 +488,4 @@ class HotkeyThread(threading.Thread):
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
             if msg.message == self.WM_HOTKEY and msg.wParam in actions:
                 actions[msg.wParam]()
+

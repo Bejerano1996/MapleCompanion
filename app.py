@@ -1,4 +1,4 @@
-﻿"""UMBRΛLE: a compact always-on-top overlay that floats above
+"""UMBRΛLE: a compact always-on-top overlay that floats above
 MapleStory Classic and guides you through your quests, monsters, items, training maps and
 party quests. It collapses to a small title row and expands into a floating panel.
 
@@ -28,6 +28,7 @@ import quest_rank
 import trainer
 import widgets
 import item_sources
+from data_errors import data_error_status
 from companion_portraits import portrait
 from game_sync import MINIMAP_CORNER, HotkeyThread, capture_and_read, find_game_window, window_rect
 from minimap import portal_direction, portal_side, render_minimap
@@ -100,8 +101,11 @@ class App:
     def __init__(self, root):
         self.root = root
         self.db = MeowDB()
+        self.db.enable_primary()
         from quest_references import VisibleReferences
         self.visible_references = VisibleReferences()
+        from screen_quests import Tracker
+        self.screen_quest_tracker=Tracker()
         from reader_health import ReaderHealth
         self.reader_health = ReaderHealth()
         self.state = {**DEFAULT_STATE, **load_json(STATE_FILE, {})}
@@ -815,11 +819,17 @@ class App:
         (or the first on the list), or its turn-in once everything is done. (text, share done,
         done) or None without quests."""
         active = self.state["active"]
+        raw_key=getattr(getattr(self,'screen_quest_tracker',None),'focus',None)
+        raw=self.state.get('screen_quests',{}).get(raw_key)
+        if raw and raw.get('status')=='active' and not self.focused() and raw.get('counts'):
+            goal=next((c for c in raw['counts'] if c['have']<c['need']),raw['counts'][0])
+            return f"{goal['have']}/{goal['need']} {goal['name']}",min(1,goal['have']/goal['need']),bool(raw.get('ready'))
         if not active:
             return None
         qid = self.focused() or (self.state["expanded"] if self.state["expanded"] in active else active[0])
         q, steps = self.db.quests[qid], self.guides.get(qid)
         done, progress = self.done_steps(qid), self.state["progress"].get(qid, {})
+        if q.get("objectives_loaded") is False:return "Read details: "+q["name"],0.0,False
         for i, need in enumerate(q.get("need") or []):
             if i in done:
                 continue
@@ -1183,6 +1193,7 @@ class App:
     def quest_goal(self, qid):
         """Where a quest sends you when it isn't about hunting: (map, npc or None, what), from its
         guide (the NPC that lets you in, the place a hint names) or its NPC's words. None if unknown."""
+        if getattr(self.db,"quests",{}).get(qid,{}).get("objectives_loaded") is False:return None
         from quest_travel import travel_entries
         entries=travel_entries(qid,self.db.maps)
         if entries:
@@ -1397,9 +1408,14 @@ class App:
     # ---------- data loaded ----------
 
     def _on_loaded(self, _):
+        self._primary_quest_failed=set()
         if not self.db.quests:
             return
-        if getattr(self.db, 'access_paused', False):
+        for row in self.state.get('screen_quests',{}).values():
+            if row.get('status')=='active':row['status']='unconfirmed'
+        if getattr(getattr(self.db,'primary',None),'available',False):
+            self.set_status(f"MetaCW quests ready · {len(self.db.primary.index['quests'])} entries")
+        elif getattr(self.db, 'access_paused', False):
             self.set_status('NiaDB updates paused: renewed site permission required; using saved data', 'gold')
         elif self.db.offline:
             self.set_status(f"Offline: meowdb.com unreachable, using saved data ({len(self.db.quests)} quests)")
@@ -1408,6 +1424,7 @@ class App:
                             "gold")
         else:
             self.set_status("Following the game (AUTO)")
+        self.remap_primary_progress()
         self.restore_game_targets()
         self.state["active"] = [q for q in self.state["active"] if q in self.db.quests]
         self.refresh_map_label()
@@ -1445,6 +1462,17 @@ class App:
         self._fit_height()
 
     def open_data_status(self):
+        primary=getattr(self.db,'primary',None)
+        if primary is not None:
+            text=(f'MetaCW primary data\n\n{len(self.db.quests)} quests · {len(self.db.maps)} maps\n'
+                  'Quest details and map pictures use public MetaCW pages. Saved data works offline.\n'
+                  'Legacy NiaDB data is retained locally; its network access remains paused.\n\n'
+                  'Refresh the public catalog now?')
+            if messagebox.askyesno('Game data sources',text,parent=self.root):
+                def loaded(value):
+                    self.guides.clear();self.hints.clear();self._on_loaded(value)
+                self.run_bg(self.db.refresh_indexes,loaded)
+            return
         sources = getattr(self.db, 'data_sources', {})
         stamps = [row['fetched_at'] for row in sources.values() if row.get('fetched_at')]
         date = time.strftime('%Y-%m-%d', time.localtime(min(stamps))) if stamps else 'Unknown'
@@ -1475,6 +1503,11 @@ class App:
     def prefetch(self):
         """Resolve guides for every active quest in the background, so opening one is instant."""
         for qid in self.state["active"]:
+            q=self.db.quests.get(qid,{})
+            primary=getattr(self.db,'primary',None)
+            if primary is not None and primary.available and q.get('source')=='metacw':
+                if qid==self.state.get('expanded') and not primary.cached_quest(qid):self.fetch_primary_quest(qid)
+                if q.get('objectives_loaded') is False:continue
             self.fetch_hint(qid)
             if qid not in self.guides and qid not in self.pending:
                 self.pending.add(qid)
@@ -1536,11 +1569,12 @@ class App:
         return sorted(self.state["active"], key=lambda qid: qid not in tracked)
 
     def render_quests(self):
+        self.render_screen_quests()
         self.render_quest_references()
         active = self.quest_display_order()
         if self.state.get("trainer_on"):
             self.render_trainer_card()
-        if not active:
+        if not active and not any(row.get('status')=='active' for row in self.state.get('screen_quests',{}).values()):
             label(self.scroll.inner, "No quests yet.\n\nClick \"Reset from Quest window\", then press Q in "
                   "the game: every quest you have is read in. Quests you also put in the game's Quest "
                   "Helper get live tracking.", fg="muted", wraplength=self.wrap(70),
@@ -1572,6 +1606,32 @@ class App:
             button(tools, "Clear list", self.clear_quests, bg="bg", fg="muted", size=8,
                    tip="Remove every quest from this list").pack(side="right")
 
+    def render_screen_quests(self):
+        rows=list(self.state.get('screen_quests',{}).values())
+        rows.sort(key=lambda row:(not row.get('selected'),row['name'].casefold()))
+        for row in rows:
+            if row.get('status') not in ('active','available'):continue
+            card=tk.Frame(self.scroll.inner,bg=C['card_hi'],highlightthickness=1,highlightbackground=C['border'])
+            card.pack(fill='x',padx=6,pady=3)
+            label(card,row['name'],fg='gold',bg='card_hi',bold=True,size=9,wraplength=self.wrap(50),justify='left').pack(anchor='w',padx=8,pady=(5,2))
+            label(card,'Seen in Available' if row['status']=='available' else 'Read from game',fg='muted',bg='card_hi',size=7).pack(anchor='w',padx=8)
+            for count in row.get('counts',[]):
+                label(card,f"{count['have']} / {count['need']}  {count['name']}",fg='green' if row.get('ready') else 'text',bg='card_hi',size=8,wraplength=self.wrap(50),justify='left').pack(anchor='w',padx=8,pady=2)
+            note='Ready to turn in' if row.get('ready') else 'Select this quest in game to identify its current step' if not row.get('counts') else 'Rewards and locations not loaded'
+            label(card,note,fg='muted',bg='card_hi',size=7,wraplength=self.wrap(50),justify='left').pack(anchor='w',padx=8,pady=(2,5))
+        parked=[r for r in rows if r.get('status')=='unconfirmed']
+        if parked:
+            link(self.scroll.inner,f'Saved screen observations ({len(parked)})',self.open_screen_observations,bg='bg',fg='muted',size=8).pack(anchor='w',padx=8,pady=3)
+
+    def open_screen_observations(self):
+        window=self.ui_dialog('Saved screen observations',height=450)
+        label(window,'Not confirmed in the current visible page. Counts are preserved; completion is unknown.',fg='muted',wraplength=420,justify='left').pack(padx=12)
+        area=ScrollArea(window);area.pack(fill='both',expand=True,padx=12,pady=8)
+        for row in self.state.get('screen_quests',{}).values():
+            if row.get('status')!='unconfirmed':continue
+            text=row['name']+'\n'+' · '.join(f"{c['have']}/{c['need']} {c['name']}" for c in row.get('counts',[]))
+            label(area.inner,text,wraplength=410,justify='left').pack(fill='x',pady=4)
+
     def render_quest_references(self):
         tracker = getattr(self, 'visible_references', None)
         if not tracker or not tracker.visible:
@@ -1581,7 +1641,9 @@ class App:
         card = tk.Frame(self.scroll.inner, bg=C['card_hi'])
         card.pack(fill='x', padx=6, pady=4)
         label(card, 'Visible quest · additional sources', bg='card_hi', fg='muted', size=8).pack(anchor='w', padx=8, pady=(5, 1))
-        for reference in tracker.visible[:3]:
+        from screen_quests import same_title
+        observed=[row for row in self.state.get('screen_quests',{}).values() if row.get('status')=='active']
+        for reference in [r for r in tracker.visible if not any(same_title(r['name'],row['name']) for row in observed)][:3]:
             button(card, reference['name'], lambda name=reference['name']: open_sources(self, name),
                    bg='card_hi', anchor='w', wraplength=self.wrap(55), justify='left',
                    tip='Exact visible title found in a reference catalog; objectives and GPS are not imported.').pack(fill='x', padx=5)
@@ -1925,6 +1987,12 @@ class App:
 
         if any(need.get('mobId') is not None for need in q.get('need') or []) or any(step.get('lines') for step in steps or []):
             self.render_objective_map_sort(body,bg)
+        if q.get('source')=='metacw':
+            link(body,'Source: MetaCW',lambda url=q['source_url']:webbrowser.open(url),bg=bg,fg='muted',size=7).pack(anchor='w',pady=(2,4))
+        if q.get('objectives_loaded') is False:
+            label(body,'Objectives not loaded yet. Keep this quest selected to read its details.',fg='muted',bg=bg,size=8,wraplength=self.wrap(80),justify='left').pack(fill='x')
+            self.fetch_primary_quest(qid)
+            return
         # objectives, written like the game: "have / need Name"
         for i, need in enumerate(q.get("need") or []):
             step = steps[i] if steps and i < len(steps) else {}
@@ -2118,6 +2186,9 @@ class App:
               wraplength=150, justify="left").pack(anchor="w")
         legend = (("◉ go to the yellow ENTER", "#ffe14d") if exit_portal else (f"★ {npc}", C["gold"]) if npc
                   else ("● where they spawn", "#ff6b6b") if mob else None)
+        detail=self.db.map_detail(map_id) or {}
+        if mob and not exit_portal and not npc and detail.get('source')=='metacw' and not detail.get('spawns'):
+            legend=('Spawn positions unavailable',C['muted'])
         if legend:
             label(names, legend[0], fg=legend[1], bg="bg", size=7, anchor="w").pack(anchor="w")
         button(top, "↗", lambda: self.open_meowdb_route(map_id), bg="button", size=8,
@@ -2146,7 +2217,17 @@ class App:
             if img_label.winfo_exists():
                 img_label.config(image=self.images[cache_key], text="")
 
-        self.run_bg(lambda: render_minimap(self.db, map_id, mob, npc, exit_portal), show)
+        def load_map():
+            try:return {'image':render_minimap(self.db,map_id,mob,npc,exit_portal)}
+            except Exception as error:return {'error':str(error)}
+        def loaded(value):
+            if 'error' in value:
+                if img_label.winfo_exists():
+                    img_label.config(text='Map unavailable · click to retry',cursor='hand2')
+                    img_label.bind('<Button-1>',lambda event:self.render())
+                return
+            show(value['image'])
+        self.run_bg(load_map,loaded)
 
     def toggle_full_route(self, key):
         self.full_routes.symmetric_difference_update({key})
@@ -2396,6 +2477,7 @@ class App:
         """The GPS: a slim strip with the next move (big arrow, where to go, which map it leads
         to). The map with the portal marked and every step open below it with ▾."""
         if not (self.gps and self.gps.winfo_exists()):
+            self._gps_map_errors={}
             g = self.gps = tk.Toplevel(self.root, bg=C["border_hi"])
             g.overrideredirect(True)
             g.attributes("-topmost", True)
@@ -2507,6 +2589,7 @@ class App:
         controls = g["controls"] = tk.Frame(details, bg=C["bg"])
         g["picture"] = tk.Label(details, bg=C["bg"], bd=0, padx=0, pady=0, anchor="n")
         g["picture"].pack(fill="both", expand=True)
+        g["picture"].bind("<Button-1>",lambda event:self.retry_gps_map())
         g["steps"] = link(controls, "▸ Every step", lambda: self.toggle_full_route(self.gps_key), bg="bg",
                           fg="muted", size=8)
         g["steps"].pack(side="left")
@@ -2705,21 +2788,44 @@ class App:
         view["legend"], view["legend_colour"] = (
             ("◉ go to the yellow ENTER", "#ffe14d") if exit_portal else (f"★ {npc_}", C["gold"]) if npc_
             else ("● where they spawn", "#ff6b6b") if mob_ else ("", C["muted"]))
-        if not self.db.has_minimap_file(map_id) and (map_id, "gps") not in self.pending:
+        detail=self.db.map_detail(map_id) or {}
+        if mob_ and not exit_portal and not npc_ and detail.get('source')=='metacw' and not detail.get('spawns'):
+            view['legend'],view['legend_colour']='Spawn positions unavailable',C['muted']
+        errors=getattr(self,'_gps_map_errors',{})
+        if not self.db.has_minimap_file(map_id) and (map_id, "gps") not in self.pending and map_id not in errors:
             self.pending.add((map_id, "gps"))
-
-            def arrived(_, map_id=map_id):
+            def work():
+                try:return {'path':self.db.minimap_png(map_id)}
+                except Exception as error:return {'error':str(error)}
+            def arrived(value, map_id=map_id):
                 self.pending.discard((map_id, "gps"))
+                self._gps_map_errors=getattr(self,'_gps_map_errors',{})
+                if 'error' in value:self._gps_map_errors[map_id]=value['error']
+                else:self._gps_map_errors.pop(map_id,None)
+                self._dist=(None,{});self._dist_from={}
+                self.previews.pop(key,None)
                 self._gps_shown = None
                 self.render_gps()
-            self.run_bg(lambda: self.db.minimap_png(map_id), arrived,
-                        on_error=lambda _: self.pending.discard((map_id, "gps")))
+            self.run_bg(work,arrived)
+        if map_id in errors:
+            view['message']='Map image unavailable. Click here to retry. '+data_error_status(errors[map_id])
+        elif not self.db.has_minimap_file(map_id) and getattr(getattr(self.db,'primary',None),'available',False):
+            view['message']='Loading map from MetaCW…' 
         mm = render_minimap(self.db, map_id, mob_, npc_, exit_portal) if self.db.has_minimap_file(map_id) else None
         s = 1 if self._gps_layout()["docked"] else self._gps_scale()  # docked, the map is fitted to the minimap's size
         if mm is not None and s != 1:  # the GPS size setting: the map with it
             mm = mm.resize((round(mm.width * s), round(mm.height * s)), Image.LANCZOS if s < 1 else Image.NEAREST)
         view["minimap"] = mm
         return view
+
+    def retry_gps_map(self):
+        key=self.gps_key
+        if not key or key not in self.routes:return
+        goal,mob,npc=self.routes[key]
+        target=self.previews.get(key) or self.route_preview(key) or (goal,mob,npc,None)
+        errors=getattr(self,'_gps_map_errors',{})
+        if target[0] not in errors:return
+        errors.pop(target[0],None);self._gps_shown=None;self.render_gps()
 
     def set_cabs(self, allow):
         self.state["allow_cabs"] = allow
@@ -3396,6 +3502,8 @@ class App:
             self.focus = None
             getattr(self, '_reads', {}).clear()
             getattr(self, '_gone', {}).clear()
+            tracker=getattr(self,'screen_quest_tracker',None)
+            if tracker:tracker.pending.clear()
             self._chain_seen={}
             if references_changed and self.state.get('tab') == 'quests':
                 self.render()
@@ -3405,6 +3513,8 @@ class App:
             self.focus = None
             getattr(self, '_reads', {}).clear()
             getattr(self, '_gone', {}).clear()
+            tracker=getattr(self,'screen_quest_tracker',None)
+            if tracker:tracker.pending.clear()
             self._chain_seen={}
             if references_changed and self.state.get('tab') == 'quests':
                 self.render()
@@ -3540,6 +3650,8 @@ class App:
                 done.discard(i)
             if sorted(done) != self.state["done"].get(qid, []):
                 self.state["done"][qid] = sorted(done)
+        tracker=getattr(self,'screen_quest_tracker',None)
+        raw_changed=tracker.feed(result.get('screen_quests',[]),self.state,time.monotonic(),getattr(self,'_sync_generation',0),result.get('journal')) if tracker else False
         journal_changed = self.reconcile_journal(result)
         turned_in = self._check_gone(result)
         moved = self._apply_location(result, confirm)
@@ -3554,8 +3666,8 @@ class App:
                 self.set_status(f"Synced from {where}: {len(result['quests'])} quests seen")
             else:
                 self.set_status("No quests on screen: open the in-game Quest Helper, not under this window")
-        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed or journal_changed or detail_changed):
-            if references_changed or turned_in or guidance_changed or journal_changed or detail_changed or self._structure() != self._structure(json.loads(before)):
+        if self.state["tab"] == "quests" and (self._snapshot() != before or references_changed or turned_in or guidance_changed or journal_changed or detail_changed or raw_changed):
+            if references_changed or turned_in or guidance_changed or journal_changed or detail_changed or raw_changed or self._structure() != self._structure(json.loads(before)):
                 self.render()  # quests, finished objectives or the map changed: rebuild
             else:
                 self.update_numbers(changed_numbers)  # only counts moved: change just those labels
@@ -3566,7 +3678,7 @@ class App:
         self.prefetch()
         self.trainer_tick()
         self.snap_to_corner()  # the game window may have moved
-        if journal_changed or detail_changed or self._structure()!=self._structure(json.loads(before)):
+        if journal_changed or detail_changed or raw_changed or self._structure()!=self._structure(json.loads(before)):
             self.save_state()
 
     def _finished_between(self, noticed):
@@ -3713,6 +3825,11 @@ class App:
     def _on_reset_read(self, result):
         r = self.resetting
         journal=result.get('journal') or {}
+        tracker=getattr(self,'screen_quest_tracker',None)
+        if tracker:tracker.feed(result.get('screen_quests',[]),self.state,time.monotonic(),getattr(self,'_sync_generation',0),journal)
+        raw_seen={key for key,row in getattr(self,'state',{}).get('screen_quests',{}).items() if row.get('status')=='active' and time.time()-row.get('seen_at',0)<10}
+        raw_fresh=raw_seen-set(r.get('raw_seen',[]))
+        r['raw_seen']=list(set(r.get('raw_seen',[]))|raw_seen)
         if journal and journal.get('mode')!='in progress':
             r['detail_reads']=[]
             self._reset_message('Select In Progress in the game; offers/history are not accepted quests')
@@ -3720,7 +3837,7 @@ class App:
             return
         accepted=set(result.get('tracked',[]))|set(result.get('active_details',[]))
         if journal.get('mode')=='in progress':accepted|=set(journal.get('visible',[]))
-        if result['quest_window'] and accepted:r['window_seen']=True
+        if result['quest_window'] and (accepted or raw_seen):r['window_seen']=True
         if journal.get('selected') and result.get('detail_objectives'):
             observed=time.monotonic()
             buffer=[row for row in r.get('detail_reads',[]) if 0<=observed-row['_detail_observed_at']<=10]
@@ -3731,7 +3848,7 @@ class App:
         fresh = [q for q in result["quests"] if q in accepted and q not in r["seen"]]
         r["seen"] += fresh
         r["tracked"] |= set(result["tracked"])
-        r["idle"] = 0 if fresh else r["idle"] + 1
+        r["idle"] = 0 if fresh or raw_fresh else r["idle"] + 1
         if r["window_seen"]:
             self._reset_message(f"Reading quests... {len(r['seen'])} (scroll if long)")
         timed_out = time.time() - r["started"] > RESET_TIMEOUT_S
@@ -3744,7 +3861,7 @@ class App:
         self.refresh_pill()
         if self.collapsed and not r["was_collapsed"]:
             self.toggle_collapse()
-        if not r["window_seen"] or not r["seen"]:
+        if not r["window_seen"] or not (r["seen"] or r.get('raw_seen')):
             self.render()
             self.set_status("Couldn't see the Quest window: press Q in the game and try Reset again", "red")
             return
@@ -3765,6 +3882,56 @@ class App:
         self.render(keep_scroll=False)
         self.prefetch()
 
+    def fetch_primary_quest(self,qid):
+        primary=getattr(self.db,'primary',None)
+        if primary is None or not primary.available or qid not in primary.index['quests']:return
+        key=('primary-quest',qid)
+        if key in self.pending or qid in getattr(self,'_primary_quest_failed',set()):return
+        self.pending.add(key)
+        def work():
+            try:return primary.quest(qid)
+            except Exception as error:return {'error':str(error)}
+        def done(value):
+            self.pending.discard(key)
+            if 'error' in value:
+                self._primary_quest_failed=getattr(self,'_primary_quest_failed',set())|{qid}
+                self.set_status('MetaCW quest details unavailable · saved progress kept','gold')
+                return
+            self.db.publish_primary_quest(value)
+            self.remap_primary_progress();self.restore_game_targets()
+            self.guides.pop(qid,None);self.hints.pop(qid,None)
+            self.save_state();self.render();self.prefetch()
+        self.run_bg(work,done)
+
+    def remap_primary_progress(self):
+        from quest_references import normalized
+        schemas=self.state.setdefault('quest_goal_schema',{})
+        history=self.state.setdefault('quest_progress_history',{})
+        signature=lambda needs:[[normalized(n.get('name','')),str(n.get('mobId') or ''),str(n.get('itemId') or '')] for n in needs]
+        for qid in self.state['active']:
+            q=self.db.quests.get(qid)
+            if not q or q.get('source')!='metacw' or q.get('objectives_loaded') is False:continue
+            new=signature(q.get('need') or []);old=schemas.get(qid)
+            if old is None:old=signature(q.get('_prior_need') or q.get('need') or [])
+            if old!=new:
+                progress=dict(self.state['progress'].get(qid,{}));done=list(self.state['done'].get(qid,[]))
+                candidates=[dict(schema=old,progress=progress,done=done)]+list(reversed(history.get(qid,[])))
+                if progress:
+                    saved=history.setdefault(qid,[])
+                    value=dict(schema=old,progress=progress,done=done)
+                    if not saved or saved[-1]!=value:saved.append(value)
+                    history[qid]=saved[-3:]
+                mapped={};finished=[]
+                for i,identity in enumerate(new):
+                    for prior in candidates:
+                        matches=[j for j,entry in enumerate(prior['schema']) if entry==identity]
+                        if len(matches)==1 and str(matches[0]) in prior['progress']:
+                            mapped[str(i)]=prior['progress'][str(matches[0])]
+                            if matches[0] in prior['done']:finished.append(i)
+                            break
+                self.state['progress'][qid]=mapped;self.state['done'][qid]=finished
+            schemas[qid]=new
+
     def restore_game_targets(self):
         """Copy validated per-character game requirements into this runtime only."""
         quests=dict(self.db.quests)
@@ -3775,6 +3942,7 @@ class App:
             for key,target in targets.items():
                 if not isinstance(target,dict) or not str(key).isdigit():continue
                 index=int(key);count=target.get('count')
+                if quest.get('source')=='metacw' and target.get('observed_at',0)<=quest.get('_source_fetched_at',0):continue
                 if (index<len(needs) and target.get('name')==needs[index].get('name') and
                         isinstance(count,int) and not isinstance(count,bool) and 1<=count<=100000):needs[index]['count']=count
             quests[qid]={**quest,'need':needs}
@@ -3817,7 +3985,7 @@ class App:
             if not confirmed or qid not in self.state['active']:continue
             objective=self.db.quests[qid]['need'][index]
             if objective.get('count',1)!=target:
-                self.state.setdefault('game_quest_targets',{}).setdefault(qid,{})[str(index)]=dict(name=objective['name'],count=target)
+                self.state.setdefault('game_quest_targets',{}).setdefault(qid,{})[str(index)]=dict(name=objective['name'],count=target,observed_at=time.time())
                 self.restore_game_targets();changed=True
             saved=self.state['progress'].setdefault(qid,{})
             if saved.get(str(index))!=have:saved[str(index)]=have;changed=True
@@ -3972,7 +4140,9 @@ class App:
         params = [f"to={to_map}"]
         if self.state.get("map"):
             params.insert(0, f"from={self.state['map']}")
-        webbrowser.open(f"{BASE}/pathfinder?{'&'.join(params)}")
+        if getattr(getattr(self.db,'primary',None),'available',False):
+            webbrowser.open('https://metacw.com/db/world?map='+str(int(to_map)))
+        else:webbrowser.open(f"{BASE}/pathfinder?{'&'.join(params)}")
 
     # ---------- quest guide data ----------
 
@@ -4139,6 +4309,7 @@ class App:
         return self._done_cache[1]
 
     def available(self, q):
+        if q.get("requirements_loaded") is False or q.get("legacy_only"):return False
         done = self.done_quests()
         return ((q.get("levelMin") or 0) <= self.state["level"]
                 and all(r in done for r in self.prerequisites(q))
@@ -4305,3 +4476,4 @@ if __name__ == "__main__":
         pass
     App(root)
     root.mainloop()
+

@@ -57,7 +57,7 @@ python -m unittest discover -s tests -p "test_*model.py"
 Logic and GPS tests use cached game indexes. OCR regression uses the supplied screenshots. The extended lifecycle check is `python tests/soak_compact_ui.py --minutes 120`; it disables game capture and global hotkeys and uses temporary fixture state.
 
 
-See [RELEASES.md](RELEASES.md) for historical versions, checksums and automatic publication. Current application version: **3.40**.
+See [RELEASES.md](RELEASES.md) for historical versions, checksums and automatic publication. Current application version: **3.44**.
 
 **Quest references during play:** cached additional catalogs load at startup. When a visible title is absent from the main quest database, two fresh matching AUTO reads can show a separate source card with listed EXP. References expire after 15 seconds without confirmation. They do not create saved quest IDs or progress. Open **Settings → Additional quest sources**, or press **Ctrl+Shift+F while the Companion has focus**, to search locally; **Refresh** explicitly updates the public catalogs. **Near Lv** optionally limits results to your level and the preceding ten levels; it does not establish eligibility or prerequisites.
 
@@ -67,3 +67,9 @@ Additional quest sources: open Settings → Additional quest sources → Refresh
 
 
 NiaDB live data updates are currently paused because the operator withdrew the old tool permission. Existing cached data remains usable. See [3.38 release notes](RELEASE-3.38.md). New database content requires renewed site authorization; this release does not bypass the refusal.
+
+## Public catalog and GPS (3.44)
+
+Game data sources in the menu refreshes public MetaCW quest, map, NPC and monster indexes. Quest details and map pictures are fetched as needed, with a ten-second minimum request interval. No account, private API or search endpoint is used. Saved snapshots and verified map pictures work offline; caches remain local and are excluded from releases. On a new computer, open Game data sources and refresh once. NiaDB network access stays paused. Some legacy routes and item/drop details remain saved data; this is not a complete refresh of every game dataset.
+
+GPS displays map-load errors with a click-to-retry action. Map pictures and portal coordinates are validated and kept together. Public maps without exact monster coordinates do not claim spawn dots. Quest counters from screenshots are observations, not direct server state.

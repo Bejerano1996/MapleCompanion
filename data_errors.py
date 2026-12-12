@@ -4,6 +4,7 @@ import re
 
 def data_error_status(message):
     text = str(message)
+    if "MetaCW access paused" in text:return "MetaCW refresh paused · saved data kept"
     if "NiaDB access paused" in text:
         return "NiaDB updates paused · permission required"
     if "NiaDB data format changed" in text:

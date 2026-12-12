@@ -21,6 +21,7 @@ def fetch_portrait(db,kind,identity,name):
     file=cache/(kind+'-'+str(identity)+'.png')
     if file.is_file():
         with Image.open(file) as im:return im.convert('RGBA')
+    if getattr(getattr(db,'primary',None),'available',False):return None
     if kind=='mob':path=f'/msclassic/monsters/sprites/mob_{identity}.png'
     else:
         parser=NpcImageParser(name);parser.feed(db._get('/npcs/'+str(identity),30*86400));path=parser.path

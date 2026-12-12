@@ -131,6 +131,21 @@ class MeowDB:
         from quest_references import ReferenceIndex
         self.reference_catalogs = AlternateCatalogs(cache_dir)
         self.reference_index = ReferenceIndex()
+        self.primary = None
+
+    def enable_primary(self):
+        from metacw_source import MetaCW
+        self.primary=MetaCW(os.path.join(self.cache_dir,'metacw'))
+        return self.primary
+
+    def publish_primary_quest(self,value):
+        q=value['quest'];old=self.quests.get(q['id'],{})
+        merged={**old,**q}
+        if old.get('need') and [(n.get('name'),n.get('mobId'),n.get('itemId')) for n in old['need']] != [(n.get('name'),n.get('mobId'),n.get('itemId')) for n in q['need']]:merged['_prior_need']=old['need']
+        self.quests={**self.quests,q['id']:merged}
+        npcs=dict(self.npcs)
+        for n in value.get('npcs',[]):npcs[n['name'].casefold()]={**npcs.get(n['name'].casefold(),{}),**n}
+        self.npcs=npcs
 
     # ---------- network + cache ----------
 
@@ -265,7 +280,15 @@ class MeowDB:
             self._index_fresh = False
             self.offline = False
             try:
-                indexes = self._load_indexes()
+                if force and self.primary is not None:self.primary.refresh()
+                try:indexes = self._load_indexes()
+                except DataAccessPaused:
+                    if self.primary is None or not self.primary.available:raise
+                    indexes={}
+                if self.primary is not None and self.primary.available:
+                    if indexes:self.__dict__.update(indexes)
+                    self.primary.merge(self)
+                    indexes=None
                 if indexes is not None:
                     if self._index_fresh:
                         self._index_cache.commit(self._index_pages)
@@ -398,6 +421,7 @@ class MeowDB:
                     if str(mob.get("id")) == str(mob_id)]
             if locs:
                 return sorted(locs, key=lambda l: -(l.get("count") or 0))
+        if self.primary is not None and self.primary.available:return []
         rsc = self._rsc(self._get(f"/monsters/{mob_id}", DETAIL_MAX_AGE))
         locs = self._largest_list(rsc, r'\[\{"mapId":', "mapId")
         return sorted(locs, key=lambda l: -(l.get("count") or 0))
@@ -405,10 +429,19 @@ class MeowDB:
     def quest_hint(self, quest_id):
         """What the quest's NPC says when you accept it (often where to go), from its meowdb
         page: {text, maps, npcs} or None. Downloads the page once (kept for 30 days)."""
+        if self.primary is not None and self.primary.available:
+            value=self.primary.cached_quest(quest_id)
+            if not value:return None
+            q=value['quest'];spots=[]
+            for n in value.get('npcs',[]):
+                for place in n.get('maps',[]):
+                    if place['mapId'] in self.maps:spots.append((place['mapName'],place['mapId']))
+            return dict(text=q.get('description',''),maps=list(dict.fromkeys(spots)),npcs=[])
         return guides.accept_hint(self._rsc(self._get(f"/quest-tracker/{quest_id}", DETAIL_MAX_AGE)))
 
     def mob_drops(self, mob_id):
         """Names of the items a monster drops, from its meowdb page."""
+        if self.primary is not None and self.primary.available:return []
         rsc = self._rsc(self._get(f"/monsters/{mob_id}", DETAIL_MAX_AGE))
         names = []
         for name in re.findall(r'"href":"/msclassic/item-db/\d+"[^{}]*?"children":\[\["\$","img",null,'
@@ -419,12 +452,20 @@ class MeowDB:
 
     def search_items(self, text):
         """Items whose name matches, via the site's own search: [{id, name, sub, iconKey}]."""
+        if self.primary is not None and self.primary.available:
+            found={}
+            for quest in self.quests.values():
+                for item in (quest.get('need') or [])+(quest.get('get') or []):
+                    if item.get('itemId') and text.casefold() in item['name'].casefold():
+                        key=str(item['itemId']);found[key]=dict(id=key,name=item['name'],iconKey=key,source='metacw',sub='Quest item')
+            return list(found.values())[:40]
         q = urllib.parse.urlencode({"q": text, "locale": "en"})
         return json.loads(self._get(f"/api/search?{q}", DETAIL_MAX_AGE)).get("items", [])
 
     def item_drop_info(self, page_id):
         """Monsters that drop an item: [{mob, name, rate, odds}] with OSMLib reference rates
         (highest first), followed by droppers that have no rate listed (rate None)."""
+        if self.primary is not None and self.primary.available:return []
         rsc = self._rsc(self._get(f"/item-db/{page_id}", DETAIL_MAX_AGE))
         rows = []
         for mob, name, rate, odds in re.findall(
@@ -443,6 +484,7 @@ class MeowDB:
 
     def item_droppers(self, item_id, item_name):
         """Monster ids that drop a given game item id, lowest level first."""
+        if self.primary is not None and self.primary.available:return []
         q = urllib.parse.urlencode({"q": item_name, "locale": "en"})
         results = json.loads(self._get(f"/api/search?{q}", DETAIL_MAX_AGE))
         page_id = next((i["id"] for i in results.get("items", [])
@@ -460,6 +502,7 @@ class MeowDB:
     def item_acquisition_sources(self,item_id,item_name):
         """Verified shops and linked breakable spawn maps for a game item id."""
         sources=item_sources.shop_sources(self.sold_by.get(str(item_id)) or [],self.maps)
+        if self.primary is not None and self.primary.available:return sources
         results=self.search_items(item_name)
         page_id=next((row['id'] for row in results if str(row.get('iconKey'))==str(item_id)),None)
         if page_id is None:return sources
@@ -476,6 +519,9 @@ class MeowDB:
         """Minimap size/centre plus NPC, monster-spawn and portal coordinates for one map."""
         if map_id in self.map_data:
             return self.map_data[map_id]
+        if self.primary is not None and self.primary.available:
+            value=self.primary.cached_map(map_id)
+            return value.get('detail') if value else None
         rsc = self._rsc(self._get(f"/maps/{map_id}", DETAIL_MAX_AGE))
         for m in re.finditer(r'\{"id":"%s"' % re.escape(map_id), rsc):
             try:
@@ -486,16 +532,39 @@ class MeowDB:
                 return value
         return None
 
+    def _legacy_minimap_path(self,map_id):
+        return self._cache_path(f"/maps/minimaps/{map_id}.png")[:-5]+'.png'
+
+    def minimap_pair(self,map_id):
+        """One consistent local image/coordinate pair; never a network request."""
+        if self.primary is not None and self.primary.available:
+            pair=self.primary.image_pair(map_id)
+            if pair:return pair
+        path=self._legacy_minimap_path(map_id);detail=self.map_data.get(map_id)
+        if not detail or detail.get('source')=='metacw':return None
+        from PIL import Image
+        try:
+            stat=os.stat(path);stamp=(stat.st_mtime_ns,stat.st_size)
+            valid=getattr(self,'_verified_minimaps',{})
+            if valid.get(path)!=stamp:
+                with Image.open(path) as image:image.verify()
+                self._verified_minimaps={**valid,path:stamp}
+            return path,detail
+        except (OSError,ValueError):return None
+
     def has_minimap_file(self, map_id):
-        """True when the map's minimap picture is already on disk (drawing it needs no download)."""
-        return os.path.exists(self._cache_path(f"/maps/minimaps/{map_id}.png")[:-5] + ".png")
+        return self.minimap_pair(map_id) is not None
 
     def minimap_png(self, map_id):
-        """Path of the cached minimap image for a map."""
-        path = self._cache_path(f"/maps/minimaps/{map_id}.png")[:-5] + ".png"
-        if not os.path.exists(path):
-            data = self._get(f"/maps/minimaps/{map_id}.png", DETAIL_MAX_AGE, binary=True)
-            write_atomic(path, data)
+        pair=self.minimap_pair(map_id)
+        if pair:return pair[0]
+        if self.primary is not None and self.primary.available:
+            path,detail=self.primary.minimap(map_id)
+            self.map_data={**self.map_data,map_id:detail};self.__dict__.pop('_links',None)
+            return path
+        path=self._legacy_minimap_path(map_id)
+        data=self._get(f"/maps/minimaps/{map_id}.png",DETAIL_MAX_AGE,binary=True)
+        write_atomic(path,data)
         return path
 
     def _transport_links(self):
