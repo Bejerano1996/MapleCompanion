@@ -23,6 +23,12 @@ def open_sources(app, query_text=''):
     label(window, 'Reference catalogs · open a quest to see full requirements.\n'
           'These records do not change your tracked quests, GPS or EXP calculations.',
           fg='muted', justify='left', wraplength=580).pack(anchor='w', padx=12)
+    external=tk.Frame(window,bg=C['bg']);external.pack(fill='x',padx=12,pady=(6,0))
+    label(external,'Henesys.gg · external guides',bold=True,size=8).pack(anchor='w')
+    actions=tk.Frame(external,bg=C['bg']);actions.pack(anchor='w')
+    for title,url in (('Quests','https://henesys.gg/quests'),('Quest Optimizer','https://henesys.gg/quests/optimization'),('Events','https://henesys.gg/guides/events')):
+        widgets.button(actions,title,lambda url=url:webbrowser.open(url),size=8,tip='Open public Henesys.gg page in your browser').pack(side='left',padx=(0,6))
+    label(external,'Links only · Henesys data is not imported. Automated reuse needs site permission.',fg='muted',size=7,wraplength=580,justify='left').pack(anchor='w')
     top = tk.Frame(window, bg=C['bg'])
     top.pack(fill='x', padx=12, pady=8)
     query = tk.StringVar(window, value=query_text)

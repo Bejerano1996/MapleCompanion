@@ -57,7 +57,7 @@ python -m unittest discover -s tests -p "test_*model.py"
 Logic and GPS tests use cached game indexes. OCR regression uses the supplied screenshots. The extended lifecycle check is `python tests/soak_compact_ui.py --minutes 120`; it disables game capture and global hotkeys and uses temporary fixture state.
 
 
-See [RELEASES.md](RELEASES.md) for historical versions, checksums and automatic publication. Current application version: **3.46**.
+See [RELEASES.md](RELEASES.md) for historical versions, checksums and automatic publication. Current application version: **3.47**.
 
 **Quest references during play:** cached additional catalogs load at startup. When a visible title is absent from the main quest database, two fresh matching AUTO reads can show a separate source card with listed EXP. References expire after 15 seconds without confirmation. They do not create saved quest IDs or progress. Open **Settings → Additional quest sources**, or press **Ctrl+Shift+F while the Companion has focus**, to search locally; **Refresh** explicitly updates the public catalogs. **Near Lv** optionally limits results to your level and the preceding ten levels; it does not establish eligibility or prerequisites.
 
@@ -77,3 +77,5 @@ GPS displays map-load errors with a click-to-retry action. Map pictures and port
 3.45 recognizes incomplete Helper titles when an exact accepted chain and a unique distinctive title suffix agree. Level candidates list quests with minimum levels from your level minus ten through your level; Check fetches requirements without accepting a quest. Unknown requirements remain labeled unverified. Active quest details load in the background at the public provider rate limit.
 
 3.46: Open the Monsters tab, search a monster and expand its card to see all reported Drops. Item names open their public information page. MetaCW data is player-reported and may be incomplete; unknown rates are labeled. Requests run in the background and verified snapshots stay local for seven days. Failures show Retry, never an invented empty drop list.
+
+3.47 adds external Henesys.gg links for Quests, Quest Optimizer and Events in Additional quest sources. No Henesys catalog is downloaded, cached, merged or refreshed: its site notice prohibits unauthorized scraping/reproduction. MetaCW remains the primary source; Henesys links open in your browser.
