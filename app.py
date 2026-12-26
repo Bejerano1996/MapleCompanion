@@ -1506,7 +1506,7 @@ class App:
             q=self.db.quests.get(qid,{})
             primary=getattr(self.db,'primary',None)
             if primary is not None and primary.available and q.get('source')=='metacw':
-                if qid==self.state.get('expanded') and not primary.cached_quest(qid):self.fetch_primary_quest(qid)
+                if not primary.cached_quest(qid):self.fetch_primary_quest(qid)
                 if q.get('objectives_loaded') is False:continue
             self.fetch_hint(qid)
             if qid not in self.guides and qid not in self.pending:
@@ -1763,6 +1763,7 @@ class App:
         self.run_bg(lambda: self.resolve_guide(q), done)
 
     def render_suggestions(self):
+        self.render_level_candidates()
         open_ = self.state.get("suggest_open", True)
         head = tk.Frame(self.scroll.inner, bg=C["bg"])
         head.pack(fill="x", padx=6, pady=(8, 0))
@@ -4314,6 +4315,20 @@ class App:
         return ((q.get("levelMin") or 0) <= self.state["level"]
                 and all(r in done for r in self.prerequisites(q))
                 and q["id"] not in done)
+
+    def render_level_candidates(self):
+        level=self.state['level'];done=self.done_quests()
+        candidates=[q for q in self.db.quests.values() if q.get('source')=='metacw'
+                    and level-10<=q.get('levelMin',0)<=level
+                    and q['id'] not in set(self.state['active'])|set(done)|set(self.state.get('hidden_suggestions',[]))
+                    and q.get('requirements_loaded') is False and not q.get('name','').startswith('[Event]')]
+        if not candidates:return
+        label(self.scroll.inner,f'Explore quests · Lv {max(1,level-10)}–{level}',fg='gold',size=9,padx=10).pack(anchor='w',pady=(8,2))
+        label(self.scroll.inner,'Level matches · prerequisites and availability need checking.',fg='muted',size=8,wraplength=self.wrap(60),padx=10).pack(anchor='w')
+        for q in sorted(candidates,key=lambda q:(-q['levelMin'],q['name']))[:8]:
+            row=tk.Frame(self.scroll.inner,bg=C['card']);row.pack(fill='x',padx=8,pady=2)
+            label(row,f"Lv {q['levelMin']} · {q['name']}",fg='text',size=8,wraplength=self.wrap(100),justify='left').pack(side='left',fill='x',expand=True,padx=5)
+            button(row,'Check',lambda qid=q['id']:self.fetch_primary_quest(qid),bg='button',size=8,tip='Read quest requirements; does not accept or add the quest').pack(side='right',padx=4)
 
     def _end_startup_preview(self):
         self._preview_job, self._hovered = None, None  # the hover check sets the right alpha

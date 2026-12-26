@@ -414,6 +414,9 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
     journal=read_journal(img,lines,db.quests,covers,db=db)
     if journal:
         found.update({identity:1.0 for identity in journal['visible']})
+    from quest_chain_helper import chain_helper_matches
+    chain_tracked=chain_helper_matches(lines,journal,db.quests,covers)
+    found.update({identity:1.0 for identity in chain_tracked})
     helper_lines=lines
     if journal:
         left,top,right,bottom=journal['window_box']
@@ -453,7 +456,7 @@ def capture_and_read(db, auto=False, hide=(), regions=None, map_only=False, exp_
     helper_visible=bool(sync.tracked_quests(helper_lines,focus_found,focus_quests)) or sync.helper_header_visible(helper_lines)
     return {"quests": list(found), "references": references, "progress": progress, "window": box is not None,
             "auto": auto, "full": not regions, **where,
-            "tracked": list(sync.tracked_quests(helper_lines, found, db.quests)),
+            "tracked": list(sync.tracked_quests(helper_lines, found, db.quests)|chain_tracked),
             'active_details':list(active_details),'summary_maps':summary_maps,'journal':journal,'detail_objectives':detail_objectives,
             'helper_visible':helper_visible,'occlusions':covers,'screen_quests':screen_quests,
             "notices": read_notices(img) if box else [],
