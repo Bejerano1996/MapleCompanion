@@ -3011,13 +3011,7 @@ class App:
                 self.render_map_rows(body, bg, mid, locs, sort)
             else:
                 label(body, "No known spawn", fg="muted", bg=bg, size=8).pack(anchor="w", padx=16)
-            drops = self.mob_drops.get(mid)
-            if drops is None:
-                label(body, "Drops: loading...", fg="muted", bg=bg, size=8).pack(anchor="w")
-                self.run_bg(lambda mid=mid: self.db.mob_drops(mid), lambda d, mid=mid: self._on_drops(mid, d))
-            elif drops:
-                label(body, "Drops: " + ", ".join(drops[:12]), fg="text", bg=bg, size=8, wraplength=self.wrap(70),
-                      justify="left").pack(anchor="w", pady=(2, 0))
+            self.render_monster_drop_list(body,bg,mid)
             if "mob" in self.routes:
                 self.render_route_slot(body, "mob")
             first = self.order_maps(locs, mid, sort)[:1]  # the minimap shows the top map in that order
@@ -3061,6 +3055,41 @@ class App:
         self.mob_drops[mob_id] = drops or []
         if self.state["tab"] == "mobs" and self.state.get("mob_open") == mob_id:
             self.render()
+
+    def render_monster_drop_list(self,body,bg,mid):
+        catalog=getattr(self,'_mob_drop_catalog',{})
+        value=catalog.get(mid);key=('monster-drops',mid)
+        if value is None:
+            label(body,'Drops · loading…',fg='muted',bg=bg,size=8).pack(anchor='w')
+            if key not in self.pending:
+                self.pending.add(key)
+                def work():
+                    try:
+                        primary=getattr(self.db,'primary',None)
+                        if primary is not None:return primary.mob_drops(mid)
+                        return dict(items=[dict(name=n,kind='') for n in self.db.mob_drops(mid)],notice='Saved legacy drop information')
+                    except Exception as error:return {'error':str(error)}
+                def loaded(result):
+                    self.pending.discard(key)
+                    self._mob_drop_catalog={**getattr(self,'_mob_drop_catalog',{}),mid:result}
+                    if self.state['tab']=='mobs' and self.state.get('mob_open')==mid:self.render()
+                self.run_bg(work,loaded)
+            return
+        if 'error' in value:
+            label(body,'Drop information unavailable · saved progress kept',fg='muted',bg=bg,size=8,wraplength=self.wrap(60)).pack(anchor='w')
+            def retry():
+                self._mob_drop_catalog.pop(mid,None);self.render()
+            button(body,'Retry drops',retry,bg='button',size=8,tip=value['error']).pack(anchor='w')
+            return
+        label(body,f"Drops ({len(value['items'])})",fg='gold',bg=bg,size=9,bold=True).pack(anchor='w',pady=(6,2))
+        label(body,value.get('notice',''),fg='muted',bg=bg,size=7,wraplength=self.wrap(60),justify='left').pack(anchor='w')
+        for item in value['items']:
+            text='• '+item['name']+(' · '+item['kind'] if item.get('kind') else '')
+            if item.get('url'):
+                link(body,text,lambda url=item['url']:webbrowser.open(url),bg=bg,size=8,wraplength=self.wrap(65),justify='left').pack(anchor='w',pady=1)
+            else:label(body,text,fg='text',bg=bg,size=8,wraplength=self.wrap(65)).pack(anchor='w')
+        if not value['items']:label(body,'No drops listed by this source.',fg='muted',bg=bg,size=8).pack(anchor='w')
+        if value.get('source_url'):link(body,'Source: MetaCW ↗',lambda:webbrowser.open(value['source_url']),bg=bg,size=8).pack(anchor='w',pady=(3,0))
 
     # ---------- party quests ----------
 

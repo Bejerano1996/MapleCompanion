@@ -178,6 +178,24 @@ def parse_mobs(html):
     if len(out)<50:raise ValueError('Incomplete monster index')
     return out
 
+def parse_mob_drops(html,mid):
+    root=Tree(html).root;name=validate_page(root,'mob',str(int(mid)))
+    section=root.first(id='drops')
+    if section is None:raise ValueError('Drop section missing from provider page')
+    items={}
+    for row in section.all('tr'):
+        cs=cells(row)
+        if len(cs)!=4:continue
+        link=next((a for a in cs[1].all('a') if identity(a,'item')),None)
+        if not link:continue
+        key=identity(link,'item');title=link.text()
+        if not title:raise ValueError('Drop item name missing')
+        value=dict(id=key,name=title,kind=cs[2].text(),url=BASE+'/db/item/'+key)
+        if key in items and items[key]!=value:raise ValueError('Conflicting drop item')
+        items[key]=value
+    if not items and not re.search(r'no .*drops|drops\s*\(0\)',section.text(),re.I):raise ValueError('Unrecognized drop table')
+    return dict(id=str(int(mid)),name=name,items=list(items.values()),source_url=BASE+'/db/mob/'+str(int(mid)),notice='Player-reported drops; list may be incomplete. Drop rates unknown.')
+
 class PublicSourcePaused(urllib.error.URLError):pass
 
 class MetaCW:
@@ -277,6 +295,12 @@ class MetaCW:
         if normalized(value['quest']['name'])!=normalized(self.index['quests'][str(qid)]['name']):raise ValueError('Quest title changed; refresh index first')
         return self._write('quest-'+str(qid),value)
     def cached_map(self,mid):return self._read('map-'+map_id(mid))
+    def mob_drops(self,mid):
+        if not str(mid).isdigit() or not 0<int(mid)<1000000000:raise ValueError('Invalid monster identity')
+        key='mob-drops-'+str(int(mid));cached=self._read(key)
+        if cached and cached.get('id')==str(int(mid)) and time.time()-self._stamps.get(key,0)<MAX_AGE:return cached
+        value=parse_mob_drops(self._request(BASE+'/db/mob/'+str(int(mid))),mid)
+        return self._write(key,value)
     def image_pair(self,mid):
         from PIL import Image
         key=map_id(mid)
